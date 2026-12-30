@@ -439,7 +439,7 @@ export class GameEngine {
     const dt = Math.min(rawDt, 0.05);
     this.globalTime += dt;
 
-    if (this.isPaused && !this.isAttractMode) {
+    if (!this.isAttractMode && (!this.isRunning || this.isPaused)) {
       return;
     }
 
@@ -538,7 +538,19 @@ export class GameEngine {
     const subDt = dt / substeps;
     for (let s = 0; s < substeps; s++) {
       this.stepBalls(subDt);
+      if (!this.isAttractMode && (!this.isRunning || this.bricks.length === 0)) {
+        break;
+      }
       this.stepLasers(subDt);
+      if (!this.isAttractMode && (!this.isRunning || this.bricks.length === 0)) {
+        break;
+      }
+    }
+
+    // Check level complete immediately before updating bonuses or anything else
+    if (!this.isAttractMode && this.isRunning && this.bricks.length === 0) {
+      this.handleLevelCleared();
+      return;
     }
 
     this.updateBonuses(dt);
@@ -553,12 +565,6 @@ export class GameEngine {
         this.launchStuckBalls();
         this.spawnExtraBalls(1);
       }
-      return;
-    }
-
-    // Check level complete
-    if (this.isRunning && this.bricks.length === 0) {
-      this.handleLevelCleared();
       return;
     }
 
@@ -1531,6 +1537,7 @@ export class GameEngine {
   }
 
   private handleLastBallLost(): void {
+    if (!this.isRunning || this.bricks.length === 0) return;
     sound.playBallLost();
     this.triggerShake(10, 0.28);
     this.lives--;
@@ -1540,6 +1547,9 @@ export class GameEngine {
 
     if (this.lives <= 0) {
       this.isRunning = false;
+      this.isPaused = true;
+      this.inputLeft = false;
+      this.inputRight = false;
       sound.stopMusic();
       storage.recordRunStats(this.bricksDestroyed, this.maxCombo);
       const summary = this.buildSummary(false);
@@ -1553,6 +1563,9 @@ export class GameEngine {
 
   private handleLevelCleared(): void {
     this.isRunning = false;
+    this.isPaused = true;
+    this.inputLeft = false;
+    this.inputRight = false;
     sound.stopMusic();
     sound.playLevelClear();
     storage.recordRunStats(this.bricksDestroyed, this.maxCombo);
