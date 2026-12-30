@@ -1,0 +1,32 @@
+{
+  "ver": "2.3.0",
+  "uuid": "84f0a655-66d3-44ba-a4d6-31de635a26e4",
+  "type": "sprite",
+  "wrapMode": "clamp",
+  "filterMode": "bilinear",
+  "premultiplyAlpha": false,
+  "platformSettings": {},
+  "subMetas": {
+    "tura": {
+      "ver": "1.0.3",
+      "uuid": "41016762-9956-425d-b2a3-5db82f8bbc4f",
+      "rawTextureUuid": "84f0a655-66d3-44ba-a4d6-31de635a26e4",
+      "trimType": "auto",
+      "trimThreshold": 1,
+      "rotated": false,
+      "offsetX": 2.5,
+      "offsetY": 12,
+      "trimX": 116,
+      "trimY": 0,
+      "width": 1105,
+      "height": 230,
+      "rawWidth": 1332,
+      "rawHeight": 254,
+      "borderTop": 0,
+      "borderBottom": 0,
+      "borderLeft": 0,
+      "borderRight": 0,
+      "subMetas": {}
+    }
+  }
+}
