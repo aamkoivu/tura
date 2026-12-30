@@ -572,30 +572,66 @@ export class GameEngine {
   private updatePlayerPaddle(dt: number): void {
     // Default: moving Right moves paddle right along bottom of oval (counter-clockwise => negative s)
     const dirSign = this.settings.invertDirection ? 1 : -1;
-    let ds = 0;
 
+    // Paddle mass scales gently with paddle length (wider = slightly heavier, narrower = nimbler)
+    const mass = 0.72 + 0.28 * (this.paddleArc / BASE_PADDLE_ARC);
+    // Viscous damping rate (1/s): smooth physical glide that settles cleanly (~0.32s)
+    const damping = 8.5;
+    const maxSpeed = 1650;
+
+    // Mouse & touch movement act as tangential impulses/forces on the paddle mass
+    let impulse = 0;
     if (this.pendingMouseDelta !== 0) {
-      ds += this.pendingMouseDelta * 1.45 * this.settings.mouseSensitivity * dirSign;
+      impulse +=
+        this.pendingMouseDelta * 13.5 * this.settings.mouseSensitivity * dirSign;
       this.pendingMouseDelta = 0;
     }
     if (this.pendingTouchDelta !== 0) {
-      ds += this.pendingTouchDelta * 1.85 * this.settings.mouseSensitivity * dirSign;
+      impulse +=
+        this.pendingTouchDelta * 16.5 * this.settings.mouseSensitivity * dirSign;
       this.pendingTouchDelta = 0;
     }
 
-    const keyDir = (this.inputRight ? 1 : 0) - (this.inputLeft ? 1 : 0);
-    if (keyDir !== 0) {
-      ds += keyDir * 860 * dt * dirSign;
+    if (impulse !== 0) {
+      // Extra braking authority when actively reversing direction for crisp control
+      const reversing =
+        Math.abs(this.paddleVelocity) > 40 &&
+        Math.sign(impulse) !== Math.sign(this.paddleVelocity);
+      const effectiveImpulse = reversing ? impulse * 1.3 : impulse;
+      this.paddleVelocity = clamp(
+        this.paddleVelocity + effectiveImpulse / mass,
+        -maxSpeed,
+        maxSpeed
+      );
     }
 
-    if (ds !== 0) {
-      this.paddleS = this.track.wrapS(this.paddleS + ds);
-      const instantVel = ds / Math.max(dt, 0.001);
-      this.paddleVelocity = this.paddleVelocity * 0.55 + instantVel * 0.45;
+    // Keyboard & on-screen touch buttons apply continuous tangential thrust force
+    const keyDir = (this.inputRight ? 1 : 0) - (this.inputLeft ? 1 : 0);
+    let accel = 0;
+    if (keyDir !== 0) {
+      const thrustDir = keyDir * dirSign;
+      const reversing =
+        Math.abs(this.paddleVelocity) > 40 &&
+        Math.sign(thrustDir) !== Math.sign(this.paddleVelocity);
+      const force = thrustDir * (reversing ? 11400 : 7600);
+      accel = force / mass;
+    }
 
-      // Subtle thrust sparks when moving swiftly
-      if (Math.abs(ds) > 6 && Math.random() < 0.45) {
-        const edgeSign = ds > 0 ? -1 : 1;
+    // Exact frame-rate-independent integration of dv/dt = accel - damping * v
+    const decay = Math.exp(-damping * dt);
+    const v0 = this.paddleVelocity;
+    const vInf = accel / damping;
+    const vNext = clamp(vInf + (v0 - vInf) * decay, -maxSpeed, maxSpeed);
+    const ds = vInf * dt + ((v0 - vInf) / damping) * (1 - decay);
+
+    this.paddleVelocity = Math.abs(vNext) < 1.5 && accel === 0 ? 0 : vNext;
+
+    if (Math.abs(ds) > 1e-4) {
+      this.paddleS = this.track.wrapS(this.paddleS + ds);
+
+      // Subtle thrust sparks when gliding swiftly along the oval
+      if (Math.abs(this.paddleVelocity) > 380 && Math.random() < 0.45) {
+        const edgeSign = this.paddleVelocity > 0 ? -1 : 1;
         const edgeSample = this.track.sampleAtS(
           this.paddleS + edgeSign * this.paddleArc * 0.48,
           PADDLE_INSET + 4
@@ -603,8 +639,14 @@ export class GameEngine {
         this.particles.push({
           x: edgeSample.x,
           y: edgeSample.y,
-          vx: -edgeSample.tx * Math.sign(ds) * (40 + Math.random() * 60),
-          vy: -edgeSample.ty * Math.sign(ds) * (40 + Math.random() * 60),
+          vx:
+            -edgeSample.tx *
+            Math.sign(this.paddleVelocity) *
+            (40 + Math.random() * 60),
+          vy:
+            -edgeSample.ty *
+            Math.sign(this.paddleVelocity) *
+            (40 + Math.random() * 60),
           size: 2.2,
           color: '#38f2e6',
           alpha: 0.75,
@@ -616,8 +658,6 @@ export class GameEngine {
           rotSpeed: 0,
         });
       }
-    } else {
-      this.paddleVelocity *= Math.pow(0.05, dt);
     }
   }
 
