@@ -744,11 +744,11 @@ setScreen('menu');
 
 let lastFrame = performance.now();
 function loop(now: number): void {
+  requestAnimationFrame(loop);
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
   engine.update(dt);
   renderer.render(engine);
-  requestAnimationFrame(loop);
 }
 
 requestAnimationFrame(loop);

@@ -861,9 +861,9 @@ export class GameEngine {
         }
       }
 
-      // 4. Bricks collision
-      for (let i = this.bricks.length - 1; i >= 0; i--) {
-        const brick = this.bricks[i];
+      // 4. Bricks collision (iterate over snapshot because Nova explosions can remove multiple bricks mid-loop)
+      for (const brick of [...this.bricks]) {
+        if (brick.hp <= 0 || !this.bricks.includes(brick)) continue;
         const hit = circleVsObb(
           ball.x,
           ball.y,
@@ -1128,9 +1128,9 @@ export class GameEngine {
         continue;
       }
 
-      // Check bricks
-      for (let j = this.bricks.length - 1; j >= 0; j--) {
-        const brick = this.bricks[j];
+      // Check bricks (safe snapshot in case of chain explosions)
+      for (const brick of [...this.bricks]) {
+        if (brick.hp <= 0 || !this.bricks.includes(brick)) continue;
         const hit = circleVsObb(
           bolt.x,
           bolt.y,
