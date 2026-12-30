@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="fi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>TURA — 360° Soikiokentän Neon-Breakout</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050914'/%3E%3Cellipse cx='32' cy='32' rx='24' ry='16' fill='none' stroke='%2338f2e6' stroke-width='4'/%3E%3Crect x='23' y='27' width='18' height='10' rx='3' fill='%23f472b6'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Tura on moderni 360 asteen soikiokentällä pelattava neon-breakout-peli 15 kentällä, 15 bonuksella, hiiriohjauksella ja kosketustuella."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Tura pelikenttä"></canvas>
+
+      <!-- Minimal Corner HUD (visible during gameplay) -->
+      <header id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-corner hud-top-left">
+          <button
+            id="btn-pause"
+            class="icon-btn"
+            type="button"
+            title="Tauko (Esc / P)"
+            aria-label="Tauko"
+          >
+            <span class="pause-bars"><i></i><i></i></span>
+          </button>
+          <div class="hud-level-block">
+            <div class="hud-label" id="hud-mode-label">ARCADE • KENTTÄ 1/15</div>
+            <div class="hud-level-name" id="hud-level-name">Herääminen</div>
+            <div class="hud-progress-track">
+              <div class="hud-progress-fill" id="hud-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-corner hud-top-right">
+          <div class="hud-stat">
+            <span class="hud-label">AIKA</span>
+            <span class="hud-mono" id="hud-time">00:00.0</span>
+          </div>
+          <div class="hud-stat">
+            <span class="hud-label">PISTEET</span>
+            <div class="hud-score-row">
+              <span class="hud-mono hud-score" id="hud-score">0</span>
+              <span class="hud-mult hidden" id="hud-mult">2X</span>
+            </div>
+          </div>
+          <div class="hud-stat hud-lives-wrap">
+            <span class="hud-label">ELÄMÄT</span>
+            <div class="hud-lives" id="hud-lives" aria-label="Elämät"></div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-center">
+          <div id="hud-effects" class="hud-effects"></div>
+          <div id="hud-prompt" class="hud-prompt hidden"></div>
+        </div>
+
+        <!-- Touch / Tablet On-Screen Controls -->
+        <div id="touch-controls" class="touch-controls hidden">
+          <button
+            id="btn-touch-left"
+            class="touch-btn touch-btn-left"
+            type="button"
+            aria-label="Liikuta mailaa vasemmalle"
+          >
+            ◀
+          </button>
+          <button
+            id="btn-touch-action"
+            class="touch-btn-action hidden"
+            type="button"
+          >
+            LAUKAISE
+          </button>
+          <button
+            id="btn-touch-right"
+            class="touch-btn touch-btn-right"
+            type="button"
+            aria-label="Liikuta mailaa oikealle"
+          >
+            ▶
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Menu Overlay -->
+      <main id="screen-menu" class="overlay-screen">
+        <div class="menu-card">
+          <div class="brand-header">
+            <h1 class="brand-title">TURA</h1>
+            <p class="brand-subtitle">
+              360° soikiokentän neon-breakout — liu'u kehällä, murskaa ydin, kerää bonukset.
+            </p>
+          </div>
+
+          <div class="menu-actions">
+            <button id="btn-play-arcade" class="btn btn-primary" type="button">
+              Pelaa Arcade-kampanja
+            </button>
+            <div class="menu-secondary-grid">
+              <button id="btn-open-levels" class="btn btn-secondary" type="button">
+                Valitse kenttä (15)
+              </button>
+              <button
+                id="btn-open-leaderboard"
+                class="btn btn-secondary"
+                type="button"
+              >
+                Parhaat tulokset
+              </button>
+              <button
+                id="btn-open-settings"
+                class="btn btn-secondary"
+                type="button"
+              >
+                Asetukset
+              </button>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <div class="control-chip">
+              <strong>Hiiri</strong>
+              <span>Kaapattu oikea / vasen • Klikkaus laukaisee</span>
+            </div>
+            <div class="control-chip">
+              <strong>Näppäimistö</strong>
+              <span>← → tai A / D • Välilyönti • Esc tauko</span>
+            </div>
+            <div class="control-chip">
+              <strong>Kosketus</strong>
+              <span>Vedä sormella tai käytä alanappeja</span>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Level Select Overlay -->
+      <section id="screen-levels" class="overlay-screen hidden" aria-label="Kenttävalikko">
+        <div class="panel-card panel-wide">
+          <div class="panel-header">
+            <div>
+              <h2>Valitse kenttä</h2>
+              <p class="panel-sub">
+                15 progressiivisesti vaikeutuvaa soikiokenttää — ansaitse 3 tähteä ja nopein aika.
+              </p>
+            </div>
+            <button id="btn-levels-back" class="btn btn-ghost" type="button">
+              ← Takaisin
+            </button>
+          </div>
+          <div id="levels-grid" class="levels-grid"></div>
+        </div>
+      </section>
+
+      <!-- Leaderboard Overlay -->
+      <section id="screen-leaderboard" class="overlay-screen hidden" aria-label="Parhaat tulokset">
+        <div class="panel-card panel-medium">
+          <div class="panel-header">
+            <div>
+              <h2>Parhaat tulokset</h2>
+              <p class="panel-sub">Arcade-kampanjan ennätykset (tallennettu selaimeen)</p>
+            </div>
+            <button id="btn-leaderboard-back" class="btn btn-ghost" type="button">
+              ← Takaisin
+            </button>
+          </div>
+
+          <div id="stats-strip" class="stats-strip"></div>
+
+          <div class="table-wrap">
+            <table class="leaderboard-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Pelaaja</th>
+                  <th>Pisteet</th>
+                  <th>Aika</th>
+                  <th>Kenttä</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings Overlay -->
+      <section id="screen-settings" class="overlay-screen hidden" aria-label="Asetukset">
+        <div class="panel-card panel-small">
+          <div class="panel-header">
+            <div>
+              <h2>Asetukset</h2>
+              <p class="panel-sub">Ohjaus, äänet ja pelikokemus</p>
+            </div>
+            <button id="btn-settings-back" class="btn btn-ghost" type="button">
+              Sulje
+            </button>
+          </div>
+
+          <div class="settings-list">
+            <label class="setting-row" for="set-sensitivity">
+              <div>
+                <div class="setting-title">Hiiren & pyyhkäisyn herkkyys</div>
+                <div class="setting-desc">Säätää mailan liikenopeutta kehällä</div>
+              </div>
+              <div class="setting-control range-control">
+                <input
+                  id="set-sensitivity"
+                  type="range"
+                  min="0.4"
+                  max="2.4"
+                  step="0.1"
+                  value="1.0"
+                />
+                <span id="set-sensitivity-val" class="hud-mono">1.0x</span>
+              </div>
+            </label>
+
+            <label class="setting-row" for="set-invert">
+              <div>
+                <div class="setting-title">Käännä mailan kiertosuunta</div>
+                <div class="setting-desc">Vaihtaa oikea/vasen-suunnan myötä- ja vastapäivän välillä</div>
+              </div>
+              <input id="set-invert" class="toggle-input" type="checkbox" />
+            </label>
+
+            <label class="setting-row" for="set-touch-buttons">
+              <div>
+                <div class="setting-title">Ruudun kosketusnapit (◀ ▶)</div>
+                <div class="setting-desc">Näytetäänkö ohjausnapit alakulmissa</div>
+              </div>
+              <select id="set-touch-buttons" class="select-input">
+                <option value="auto">Automaattinen</option>
+                <option value="on">Aina päällä</option>
+                <option value="off">Pois päältä</option>
+              </select>
+            </label>
+
+            <label class="setting-row" for="set-sfx">
+              <div>
+                <div class="setting-title">Ääniefektit</div>
+                <div class="setting-desc">Osumat, combot, räjähdykset ja bonukset</div>
+              </div>
+              <input id="set-sfx" class="toggle-input" type="checkbox" />
+            </label>
+
+            <label class="setting-row" for="set-music">
+              <div>
+                <div class="setting-title">Taustasyntikka</div>
+                <div class="setting-desc">Hienovarainen rytminen neon-bassopulssi</div>
+              </div>
+              <input id="set-music" class="toggle-input" type="checkbox" />
+            </label>
+
+            <label class="setting-row" for="set-shake">
+              <div>
+                <div class="setting-title">Ruudun tärinä</div>
+                <div class="setting-desc">Kevyt efekti räjähdyksissä ja elämän menetyksessä</div>
+              </div>
+              <input id="set-shake" class="toggle-input" type="checkbox" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="screen-pause" class="overlay-screen hidden" aria-label="Peli tauolla">
+        <div class="panel-card panel-small pause-card">
+          <h2>Peli tauolla</h2>
+          <p class="panel-sub">
+            Klikkaa Jatka kaapataksesi hiiren uudelleen pelikentälle.
+          </p>
+          <div class="pause-actions">
+            <button id="btn-resume" class="btn btn-primary" type="button">
+              Jatka peliä
+            </button>
+            <button id="btn-pause-restart" class="btn btn-secondary" type="button">
+              Aloita kenttä alusta
+            </button>
+            <button id="btn-pause-settings" class="btn btn-secondary" type="button">
+              Asetukset
+            </button>
+            <button id="btn-pause-menu" class="btn btn-ghost" type="button">
+              Päävalikko
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Result / Summary Overlay (Level Complete, Game Over, Arcade Victory) -->
+      <section id="screen-result" class="overlay-screen hidden" aria-label="Tulosyhteenveto">
+        <div class="panel-card panel-medium result-card">
+          <div class="result-top">
+            <div id="result-badge" class="result-badge">KENTTÄ LÄPÄISTY</div>
+            <h2 id="result-title">Herääminen</h2>
+            <div id="result-stars" class="result-stars" aria-label="Tähdet"></div>
+          </div>
+
+          <div class="result-breakdown">
+            <div class="breakdown-row">
+              <span>Tiili- ja bonuspisteet</span>
+              <strong class="hud-mono" id="res-base">0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Aikabonus (<span id="res-time">00:00.0</span>)</span>
+              <strong class="hud-mono" id="res-time-bonus">+0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Elämäbonus</span>
+              <strong class="hud-mono" id="res-lives-bonus">+0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Paras combo (<span id="res-combo">0x</span>)</span>
+              <strong class="hud-mono" id="res-combo-bonus">+0</strong>
+            </div>
+            <div class="breakdown-total">
+              <span id="res-total-label">Yhteensä</span>
+              <strong class="hud-mono" id="res-total">0</strong>
+            </div>
+          </div>
+
+          <div id="highscore-entry" class="highscore-entry hidden">
+            <label for="input-player-name" class="highscore-label">
+              Uusi tulos parhaiden taulukkoon! Kirjoita nimesi:
+            </label>
+            <div class="highscore-form">
+              <input
+                id="input-player-name"
+                type="text"
+                maxlength="16"
+                placeholder="Pelaaja"
+                autocomplete="off"
+              />
+              <button id="btn-save-score" class="btn btn-primary" type="button">
+                Tallenna
+              </button>
+            </div>
+            <div id="highscore-saved-msg" class="highscore-saved hidden"></div>
+          </div>
+
+          <div class="result-actions">
+            <button id="btn-result-primary" class="btn btn-primary" type="button">
+              Seuraava kenttä
+            </button>
+            <button id="btn-result-retry" class="btn btn-secondary" type="button">
+              Pelaa uudelleen
+            </button>
+            <button id="btn-result-menu" class="btn btn-ghost" type="button">
+              Päävalikko
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Portrait Orientation Hint (only shown on narrow portrait phones) -->
+      <div id="portrait-hint" class="portrait-hint hidden">
+        <span>Käännä laite vaakasuuntaan parhaan soikiokentän saamiseksi</span>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
