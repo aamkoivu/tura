@@ -27,43 +27,79 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="Tura pelikenttä"></canvas>
 
-      <!-- Minimal Corner HUD (visible during gameplay) -->
+      <!-- Cyberpunk 2 Four-Corner Tactical Wireframe HUD -->
       <header id="hud" class="hud hidden" aria-live="polite">
-        <div class="hud-corner hud-top-left">
-          <button
-            id="btn-pause"
-            class="icon-btn"
-            type="button"
-            title="Tauko (Esc / P)"
-            aria-label="Tauko"
-          >
-            <span class="pause-bars"><i></i><i></i></span>
-          </button>
-          <div class="hud-level-block">
-            <div class="hud-label" id="hud-mode-label">ARCADE • KENTTÄ 1/15</div>
-            <div class="hud-level-name" id="hud-level-name">Herääminen</div>
-            <div class="hud-progress-track">
-              <div class="hud-progress-fill" id="hud-progress-fill"></div>
+        <!-- Top-Left: Score, Multiplier, Stage & Pause -->
+        <div class="hud-panel hud-tl">
+          <div class="hud-tl-top">
+            <div class="hud-score-line">
+              <span class="hud-kicker">PISTEET:</span>
+              <span class="hud-mono hud-score" id="hud-score">0</span>
             </div>
+            <button
+              id="btn-pause"
+              class="hud-mini-btn"
+              type="button"
+              title="Tauko (Esc / P)"
+              aria-label="Tauko"
+            >
+              <span class="pause-bars"><i></i><i></i></span>
+            </button>
+          </div>
+          <div class="hud-sub-row">
+            <span class="hud-mult" id="hud-mult">X1 KERROIN</span>
+            <span class="hud-combo hidden" id="hud-combo">COMBO 0X</span>
+          </div>
+          <div class="hud-divider"></div>
+          <div class="hud-stage-line">
+            <span id="hud-mode-label">KENTTÄ 01</span>
+            <span class="hud-sep">:</span>
+            <span id="hud-level-name">HERÄÄMINEN</span>
           </div>
         </div>
 
-        <div class="hud-corner hud-top-right">
-          <div class="hud-stat">
-            <span class="hud-label">AIKA</span>
-            <span class="hud-mono" id="hud-time">00:00.0</span>
-          </div>
-          <div class="hud-stat">
-            <span class="hud-label">PISTEET</span>
-            <div class="hud-score-row">
-              <span class="hud-mono hud-score" id="hud-score">0</span>
-              <span class="hud-mult hidden" id="hud-mult">2X</span>
+        <!-- Top-Right: TURA ARENA SYSTEM, Dual Segmented LED Meters & Timer -->
+        <div class="hud-panel hud-tr">
+          <div class="hud-sys-title">TURA ARENA SYSTEM</div>
+          <div class="hud-led-row">
+            <div class="hud-led-bank hud-led-cyan" id="hud-led-progress" title="Kentän edistyminen">
+              <i></i><i></i><i></i><i></i>
+            </div>
+            <div class="hud-led-bank hud-led-amber" id="hud-led-power" title="Pistekerroin">
+              <i></i><i></i><i></i><i></i>
             </div>
           </div>
-          <div class="hud-stat hud-lives-wrap">
-            <span class="hud-label">ELÄMÄT</span>
-            <div class="hud-lives" id="hud-lives" aria-label="Elämät"></div>
+          <div class="hud-tr-meta">
+            <span class="hud-bricks-meta" id="hud-bricks-meta">TIILIÄ 0/0</span>
+            <span class="hud-mono hud-time" id="hud-time">00:00.0</span>
           </div>
+        </div>
+
+        <!-- Bottom-Left: Lightning Charge Bar & Curved Paddle Life Icons -->
+        <div class="hud-panel hud-bl">
+          <div class="hud-energy-row">
+            <svg class="hud-bolt" viewBox="0 0 16 20" aria-hidden="true">
+              <path d="M9.5 1L2 11h5.2L6.5 19L14 9H8.8L9.5 1z" fill="currentColor" />
+            </svg>
+            <div class="hud-energy-track">
+              <div class="hud-energy-fill" id="hud-progress-fill"></div>
+            </div>
+          </div>
+          <div class="hud-lives" id="hud-lives" aria-label="Elämät"></div>
+        </div>
+
+        <!-- Bottom-Right: Mirrored Tactical Corner Bracket & Camera Toggle -->
+        <div class="hud-panel hud-br">
+          <button
+            id="btn-camera-toggle"
+            class="hud-cam-btn"
+            type="button"
+            title="Vaihda 3D-kamerakulmaa (C)"
+          >
+            <span class="hud-cam-dot"></span>
+            <span id="hud-cam-label">KAMERA: 3D</span>
+            <kbd>C</kbd>
+          </button>
         </div>
 
         <div class="hud-bottom-center">

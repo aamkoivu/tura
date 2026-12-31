@@ -37,7 +37,13 @@ const hudProgressFill = byId<HTMLElement>('hud-progress-fill');
 const hudTime = byId<HTMLElement>('hud-time');
 const hudScore = byId<HTMLElement>('hud-score');
 const hudMult = byId<HTMLElement>('hud-mult');
+const hudCombo = byId<HTMLElement>('hud-combo');
+const hudBricksMeta = byId<HTMLElement>('hud-bricks-meta');
+const hudLedProgress = byId<HTMLElement>('hud-led-progress');
+const hudLedPower = byId<HTMLElement>('hud-led-power');
 const hudLives = byId<HTMLElement>('hud-lives');
+const hudCamLabel = byId<HTMLElement>('hud-cam-label');
+const btnCameraToggle = byId<HTMLButtonElement>('btn-camera-toggle');
 const hudEffects = byId<HTMLElement>('hud-effects');
 const hudPrompt = byId<HTMLElement>('hud-prompt');
 const touchControls = byId<HTMLElement>('touch-controls');
@@ -130,6 +136,7 @@ function updateTouchControlsVisibility(): void {
     (settings.touchButtons === 'on' ||
       (settings.touchButtons === 'auto' && isTouchDevice()));
   touchControls.classList.toggle('hidden', !show);
+  hudEl.classList.toggle('has-touch-btns', show);
 }
 
 function updatePortraitHint(): void {
@@ -164,32 +171,52 @@ function exitPointerLockSafe(): void {
   }
 }
 
+function setLedSegments(container: HTMLElement, activeCount: number): void {
+  const bars = container.children;
+  for (let i = 0; i < bars.length; i++) {
+    bars[i].classList.toggle('on', i < activeCount);
+  }
+}
+
+const PADDLE_LIFE_SVG = `<svg viewBox="0 0 38 14" aria-hidden="true"><path d="M4 4.5 C12 9.5, 26 9.5, 34 4.5 L35.5 8 C26.5 13.2, 11.5 13.2, 2.5 8 Z" fill="currentColor" opacity="0.28"/><path d="M4 4.5 C12 9.5, 26 9.5, 34 4.5 L35.5 8 C26.5 13.2, 11.5 13.2, 2.5 8 Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="4" cy="6.2" r="2.1" fill="currentColor"/><circle cx="34" cy="6.2" r="2.1" fill="currentColor"/></svg>`;
+
 function renderHud(hud: HudSnapshot): void {
+  const levelNum = hud.levelId < 10 ? `0${hud.levelId}` : `${hud.levelId}`;
   hudModeLabel.textContent =
-    hud.mode === 'arcade'
-      ? `ARCADE • KENTTÄ ${hud.levelId}/${hud.totalLevels}`
-      : `KENTTÄ ${hud.levelId}/${hud.totalLevels}`;
-  hudLevelName.textContent = hud.levelName;
+    hud.mode === 'arcade' ? `TASO ${levelNum}` : `KENTTÄ ${levelNum}`;
+  hudLevelName.textContent = hud.levelName.toUpperCase();
 
   const cleared = Math.max(0, hud.bricksTotal - hud.bricksLeft);
   const pct = hud.bricksTotal > 0 ? (cleared / hud.bricksTotal) * 100 : 0;
-  hudProgressFill.style.width = `${pct.toFixed(1)}%`;
+  // Energy bar reflects stage progress or boosted combo surge
+  const energyPct = Math.max(pct, Math.min(100, hud.combo * 14));
+  hudProgressFill.style.width = `${energyPct.toFixed(1)}%`;
+
+  // Top-right dual segmented LED banks (4 cyan stage segments, 4 amber multiplier segments)
+  const cyanSegs =
+    cleared === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((pct / 100) * 4)));
+  setLedSegments(hudLedProgress, cyanSegs);
+  setLedSegments(hudLedPower, Math.min(4, Math.max(1, hud.multiplier)));
+  hudBricksMeta.textContent = `TIILIÄ ${hud.bricksLeft}/${hud.bricksTotal}`;
 
   hudTime.textContent = formatTime(hud.elapsedSec);
   hudScore.textContent = hud.score.toLocaleString('fi-FI');
 
-  if (hud.multiplier > 1) {
-    hudMult.textContent = `${hud.multiplier}X`;
-    hudMult.classList.remove('hidden');
+  hudMult.textContent = `X${hud.multiplier} KERROIN`;
+  hudMult.classList.toggle('is-boosted', hud.multiplier > 1);
+
+  if (hud.combo >= 2) {
+    hudCombo.textContent = `COMBO ${hud.combo}X`;
+    hudCombo.classList.remove('hidden');
   } else {
-    hudMult.classList.add('hidden');
+    hudCombo.classList.add('hidden');
   }
 
-  // Render life orbs (up to 6)
+  // Curved armored paddle SVG life icons (bottom-left Cyberpunk 2 style!)
   const slots = Math.max(3, hud.lives);
   let livesHtml = '';
   for (let i = 0; i < slots; i++) {
-    livesHtml += `<span class="life-orb${i < hud.lives ? '' : ' lost'}"></span>`;
+    livesHtml += `<span class="life-paddle${i < hud.lives ? '' : ' lost'}">${PADDLE_LIFE_SVG}</span>`;
   }
   hudLives.innerHTML = livesHtml;
 
@@ -198,7 +225,7 @@ function renderHud(hud: HudSnapshot): void {
     hudEffects.innerHTML = hud.activeEffects
       .map((eff) => {
         const meta = BONUS_CATALOG[eff.type];
-        return `<span class="effect-pill" style="border-color:${meta.color}55">
+        return `<span class="effect-pill" style="border-color:${meta.color}77">
           <span class="effect-dot" style="background:${meta.color};box-shadow:0 0 8px ${meta.color}"></span>
           <span>${meta.label}</span>
           <span class="hud-mono" style="color:${meta.color}">${eff.remaining.toFixed(1)}s</span>
@@ -409,6 +436,8 @@ function escapeHtml(str: string): string {
 
 function syncSettingsUI(s: GameSettings): void {
   setCameraMode.value = s.cameraMode;
+  hudCamLabel.textContent =
+    s.cameraMode === 'angled' ? 'KAMERA: 3D' : 'KAMERA: TOP';
   setSensitivity.value = s.mouseSensitivity.toFixed(1);
   setSensitivityVal.textContent = `${s.mouseSensitivity.toFixed(1)}x`;
   setInvert.checked = s.invertDirection;
@@ -427,6 +456,13 @@ function applySettingsPatch(patch: Partial<GameSettings>): void {
 }
 
 // ==================== BUTTON WIRING ====================
+btnCameraToggle.addEventListener('mousedown', (e) => e.stopPropagation());
+btnCameraToggle.addEventListener('pointerdown', (e) => e.stopPropagation());
+btnCameraToggle.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const current = storage.getSettings().cameraMode;
+  applySettingsPatch({ cameraMode: current === 'angled' ? 'top' : 'angled' });
+});
 byId('btn-play-arcade').addEventListener('click', () => {
   sound.unlock();
   engine.startArcade();
@@ -754,6 +790,7 @@ window.addEventListener('resize', () => {
   updatePortraitHint();
 });
 
+syncSettingsUI(storage.getSettings());
 updatePortraitHint();
 setScreen('menu');
 
