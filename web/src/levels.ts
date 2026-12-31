@@ -1,11 +1,11 @@
 import type { LevelBrickSpec, LevelDef } from './types';
 
 export const HP_COLORS: Record<number, string> = {
-  1: '#38f2e6', // Electric Cyan
-  2: '#39e58c', // Neon Emerald
-  3: '#fbbf24', // Solar Amber
-  4: '#f472b6', // Hot Pink
-  5: '#fb7185', // Crimson Rose
+  1: '#24e6f5', // Electric Cyan-Teal
+  2: '#f5a623', // Industrial Amber-Gold
+  3: '#ff731c', // Molten Copper-Orange
+  4: '#ff4733', // Reactor Vermilion
+  5: '#ff2b4a', // Core Crimson
 };
 
 export function colorForHp(hp: number): string {
@@ -22,7 +22,7 @@ function makeOvalRing(
   ry: number,
   hp: number,
   w = 40,
-  h = 20,
+  h = 24,
   opts?: {
     phase?: number;
     orbitSpeed?: number;
@@ -77,7 +77,8 @@ function makeGrid(
   offsetX: number,
   offsetY: number,
   hpFn: (col: number, row: number) => number,
-  kindFn?: (col: number, row: number) => LevelBrickSpec['kind'] | null
+  kindFn?: (col: number, row: number) => LevelBrickSpec['kind'] | null,
+  colorFn?: (col: number, row: number) => string | undefined
 ): LevelBrickSpec[] {
   const bricks: LevelBrickSpec[] = [];
   const startX = offsetX - ((cols - 1) * gapX) / 2;
@@ -94,6 +95,7 @@ function makeGrid(
         h,
         hp,
         kind,
+        color: colorFn ? colorFn(c, r) : undefined,
       });
     }
   }
@@ -101,13 +103,13 @@ function makeGrid(
 }
 
 export const LEVELS: LevelDef[] = [
-  // 1. Classic starter cluster echoing the original sketch
+  // 1. Classic starter cluster with chunky industrial teal & amber crates
   {
     id: 1,
     name: 'Herääminen',
     subtitle: 'Klassinen ydinklusteri — löydä soikion rytmi',
     difficulty: 1,
-    accentColor: '#38f2e6',
+    accentColor: '#24e6f5',
     ballSpeed: 200,
     parTimeSec: 65,
     star2Score: 2200,
@@ -117,21 +119,18 @@ export const LEVELS: LevelDef[] = [
       ...makeGrid(
         5,
         3,
-        56,
+        54,
+        42,
+        46,
         34,
-        48,
-        26,
         0,
         0,
         (c, r) => (r === 1 && c === 2 ? 2 : 1),
-        (c, r) => {
-          if (r === 1 && c === 2) return 'prism';
-          if (r === 0 && (c === 1 || c === 3)) return 'normal';
-          return 'normal';
-        }
+        (c, r) => (r === 1 && c === 2 ? 'prism' : 'normal'),
+        (c, r) => ((c + r) % 2 === 1 ? '#f5a623' : '#24e6f5')
       ),
-      { x: -175, y: 0, w: 34, h: 34, angle: Math.PI / 4, hp: 1, kind: 'nova' },
-      { x: 175, y: 0, w: 34, h: 34, angle: Math.PI / 4, hp: 1, kind: 'nova' },
+      { x: -182, y: 0, w: 38, h: 38, angle: Math.PI / 4, hp: 1, kind: 'nova' },
+      { x: 182, y: 0, w: 38, h: 38, angle: Math.PI / 4, hp: 1, kind: 'nova' },
     ],
   },
 

@@ -4,11 +4,14 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameEngine } from './engine';
 import {
   createBadgeTexture,
   createFloatingLabelTexture,
   createIndustrialTextures,
+  DECK_TEX_HALF_H,
+  DECK_TEX_HALF_W,
   type IndustrialTextures,
 } from './textures3d';
 import {
@@ -25,10 +28,11 @@ import {
 
 interface BrickVisual {
   group: THREE.Group;
-  bodyMat: THREE.MeshStandardMaterial;
+  topMat: THREE.MeshStandardMaterial;
   coreMat?: THREE.MeshStandardMaterial;
   ringMesh?: THREE.Mesh;
   hpSprite?: THREE.Sprite;
+  variantTex: THREE.CanvasTexture;
   lastHp: number;
   lastDamaged: boolean;
 }
@@ -39,6 +43,8 @@ interface BallVisual {
   coreMat: THREE.MeshStandardMaterial;
   halo: THREE.Sprite;
   trailMeshes: THREE.Mesh[];
+  lastX: number;
+  lastZ: number;
 }
 
 interface BonusVisual {
@@ -53,10 +59,13 @@ interface PaddleVisual {
   railGeo: THREE.BufferGeometry;
   bodyMat: THREE.MeshStandardMaterial;
   railMat: THREE.MeshStandardMaterial;
+  centerBezel: THREE.Mesh;
   centerCore: THREE.Mesh;
   ribs: THREE.Mesh[];
   leftCap: THREE.Mesh;
   rightCap: THREE.Mesh;
+  leftNozzle: THREE.Mesh;
+  rightNozzle: THREE.Mesh;
   leftThruster: THREE.Sprite;
   rightThruster: THREE.Sprite;
   leftThrusterCore: THREE.Sprite;
@@ -65,9 +74,9 @@ interface PaddleVisual {
   rightLaser: THREE.Mesh;
 }
 
-const PADDLE_SEGS = 18;
-const BALL_TRAIL_LEN = 12;
-const MAX_SPARKS = 320;
+const PADDLE_SEGS = 20;
+const BALL_TRAIL_LEN = 10;
+const MAX_SPARKS = 360;
 const MAX_SHARDS = 180;
 const MAX_FLASHES = 28;
 const MAX_SMOKES = 48;
@@ -87,6 +96,62 @@ function createOvalCurve(
     pts.push(new THREE.Vector3(Math.cos(t) * rx, y, Math.sin(t) * ry));
   }
   return new THREE.CatmullRomCurve3(pts, true);
+}
+
+/**
+ * Planar 1:1 world-UV elliptical deck surface geometry in the XZ plane (+Y normal).
+ * Maps world (x, z) directly onto DECK_TEX_HALF_W x DECK_TEX_HALF_H with zero stretching.
+ */
+function createEllipticalDeckGeometry(
+  rx: number,
+  rz: number,
+  segments = 128
+): THREE.BufferGeometry {
+  const positions = new Float32Array((segments + 1) * 3);
+  const normals = new Float32Array((segments + 1) * 3);
+  const uvs = new Float32Array((segments + 1) * 2);
+  const indices: number[] = [];
+
+  // Center vertex
+  positions[0] = 0;
+  positions[1] = 0;
+  positions[2] = 0;
+  normals[0] = 0;
+  normals[1] = 1;
+  normals[2] = 0;
+  uvs[0] = 0.5;
+  uvs[1] = 0.5;
+
+  for (let i = 0; i < segments; i++) {
+    const t = (i / segments) * Math.PI * 2;
+    const x = Math.cos(t) * rx;
+    const z = Math.sin(t) * rz;
+    const vi = i + 1;
+    positions[vi * 3 + 0] = x;
+    positions[vi * 3 + 1] = 0;
+    positions[vi * 3 + 2] = z;
+
+    normals[vi * 3 + 0] = 0;
+    normals[vi * 3 + 1] = 1;
+    normals[vi * 3 + 2] = 0;
+
+    uvs[vi * 2 + 0] = 0.5 + x / (DECK_TEX_HALF_W * 2);
+    uvs[vi * 2 + 1] = 0.5 - z / (DECK_TEX_HALF_H * 2);
+  }
+
+  for (let i = 0; i < segments; i++) {
+    const curr = i + 1;
+    const next = ((i + 1) % segments) + 1;
+    // Winding (0, next, curr) yields +Y upward normal in right-handed XZ space
+    indices.push(0, next, curr);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
 }
 
 /**
@@ -181,7 +246,7 @@ export class Industrial3DRenderer {
   private floatingSprites: THREE.Sprite[] = [];
 
   // Shared geometries & caches
-  private readonly sphereGeo = new THREE.SphereGeometry(1, 20, 16);
+  private readonly sphereGeo = new THREE.SphereGeometry(1, 22, 18);
   private readonly boxGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly cylGeo = new THREE.CylinderGeometry(1, 1, 1, 18);
   private readonly octGeo = new THREE.OctahedronGeometry(1, 0);
@@ -194,6 +259,13 @@ export class Industrial3DRenderer {
   private readonly upVec = new THREE.Vector3(0, 1, 0);
   private readonly tmpQuat = new THREE.Quaternion();
 
+  private readonly isSoftwareRenderer: boolean;
+  private readonly crateHullMat = new THREE.MeshStandardMaterial({
+    color: '#28313e',
+    metalness: 0.86,
+    roughness: 0.34,
+  });
+
   constructor(canvas: HTMLCanvasElement, initialCameraMode: CameraMode = 'angled') {
     this.cameraMode = initialCameraMode;
     this.currentCamTilt = initialCameraMode === 'angled' ? 1 : 0;
@@ -203,29 +275,38 @@ export class Industrial3DRenderer {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = true;
+
+    // Detect CPU software rasterizers (e.g. headless SwiftShader / llvmpipe)
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererInfo = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    this.isSoftwareRenderer = /SwiftShader|llvmpipe|Software/i.test(rendererInfo);
+
+    const maxDpr = this.isSoftwareRenderer ? 1 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.shadowMap.enabled = !this.isSoftwareRenderer;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#070a10');
-    this.scene.fog = new THREE.FogExp2('#070a10', 0.00028);
+    this.scene.background = new THREE.Color('#090d14');
+    this.scene.fog = new THREE.FogExp2('#090d14', 0.00022);
 
-    // Subtle dark industrial PBR environment reflections
+    // Metallic industrial PBR reflections so brushed steel plates & armor ribs catch rim light
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = envTex;
-    this.scene.environmentIntensity = 0.34;
+    this.scene.environmentIntensity = 0.48;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(38, 16 / 9, 20, 3200);
     this.textures = createIndustrialTextures();
 
-    // Full-DPI EffectComposer (native screen resolution, no low-res upscaling)
-    // paired with fast half-resolution UnrealBloomPass for smooth 60/120 FPS everywhere!
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Full-DPI EffectComposer paired with restrained half-res UnrealBloomPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -234,9 +315,9 @@ export class Industrial3DRenderer {
         Math.max(1, Math.floor(window.innerWidth * 0.5)),
         Math.max(1, Math.floor(window.innerHeight * 0.5))
       ),
-      0.14, // subtle refined bloom so ball & paddle stay crisp
-      0.18, // tight local glow halo
-      1.32  // only brightest HDR sparks & energy rails bloom
+      0.12, // subtle cinematic gleam — keeps ball & paddle edges razor-sharp
+      0.16,
+      1.36
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -257,7 +338,8 @@ export class Industrial3DRenderer {
   }
 
   resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxDpr = this.isSoftwareRenderer ? 1 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.cssWidth = window.innerWidth;
     this.cssHeight = window.innerHeight;
     this.renderer.setPixelRatio(dpr);
@@ -274,17 +356,19 @@ export class Industrial3DRenderer {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight('#6b8eb0', '#120f0c', 0.55);
+    // Rich cool-steel sky / warm-bunker ground hemisphere fill
+    const hemi = new THREE.HemisphereLight('#7fa8cf', '#1c1510', 0.86);
     this.scene.add(hemi);
 
-    // Overhead industrial key spotlight casting crisp shadows
-    const keyLight = new THREE.DirectionalLight('#d4e6fa', 1.35);
-    keyLight.position.set(-150, 780, -230);
+    // Overhead cool-steel industrial key spotlight casting crisp shadows across crates & clamps
+    const keyLight = new THREE.DirectionalLight('#e0eeff', 1.55);
+    keyLight.position.set(-125, 820, -220);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
+    const shadowRes = this.isSoftwareRenderer ? 1024 : 2048;
+    keyLight.shadow.mapSize.width = shadowRes;
+    keyLight.shadow.mapSize.height = shadowRes;
     keyLight.shadow.camera.near = 150;
-    keyLight.shadow.camera.far = 1400;
+    keyLight.shadow.camera.far = 1450;
     keyLight.shadow.camera.left = -660;
     keyLight.shadow.camera.right = 660;
     keyLight.shadow.camera.top = 420;
@@ -292,273 +376,552 @@ export class Industrial3DRenderer {
     keyLight.shadow.bias = -0.0005;
     this.scene.add(keyLight);
 
-    // Moody warm hazard-amber side bunker lights (subtle metallic gleam, no whiteout)
-    const amberLeft = new THREE.PointLight('#ff8010', 48000, 780, 1.8);
-    amberLeft.position.set(-580, 125, -20);
+    // Warm hazard-amber side bunker lights illuminating left/right machinery & armored rim shoulders
+    const amberLeft = new THREE.PointLight('#ff881c', 56000, 880, 1.8);
+    amberLeft.position.set(-600, 140, -35);
     this.scene.add(amberLeft);
 
-    const amberRight = new THREE.PointLight('#ff8010', 48000, 780, 1.8);
-    amberRight.position.set(580, 125, 20);
+    const amberRight = new THREE.PointLight('#ff881c', 56000, 880, 1.8);
+    amberRight.position.set(600, 140, -35);
     this.scene.add(amberRight);
 
-    // Subtle cool steel-teal fill lights near top & bottom rim
-    const tealBack = new THREE.PointLight('#14d8e8', 32000, 720, 1.8);
-    tealBack.position.set(0, 145, -355);
-    this.scene.add(tealBack);
-
-    const tealFront = new THREE.PointLight('#14d8e8', 24000, 680, 1.8);
-    tealFront.position.set(0, 130, 345);
-    this.scene.add(tealFront);
-
-    // Dynamic molten-orange light following ball #0
-    this.ballLight = new THREE.PointLight('#ff9626', 38000, 360, 1.75);
-    this.ballLight.position.set(0, 34, 0);
+    // Subtle localized warm glow following ball #0 (restrained so no floor hotspot glare!)
+    this.ballLight = new THREE.PointLight('#ff9a2e', 9500, 220, 1.85);
+    this.ballLight.position.set(0, 28, 0);
     this.scene.add(this.ballLight);
 
-    // Dynamic flash light for explosions
-    this.explosionLight = new THREE.PointLight('#ff8010', 0, 440, 1.65);
-    this.explosionLight.position.set(0, 48, 0);
+    // Dynamic flash light for brick explosions
+    this.explosionLight = new THREE.PointLight('#ff8818', 0, 340, 1.75);
+    this.explosionLight.position.set(0, 44, 0);
     this.scene.add(this.explosionLight);
   }
 
   private buildIndustrialArena(): void {
-    // 1. Deep dark bunker pit substructure
     const pitMat = new THREE.MeshStandardMaterial({
-      color: '#0a0e14',
-      metalness: 0.76,
-      roughness: 0.62,
+      color: '#10151e',
+      metalness: 0.78,
+      roughness: 0.56,
     });
-    const pitFloor = new THREE.Mesh(new THREE.PlaneGeometry(2900, 2000), pitMat);
-    pitFloor.rotation.x = -Math.PI / 2;
-    pitFloor.position.y = -26;
-    this.scene.add(pitFloor);
-
-    // Heavy structural steel I-beams & conduit pipes surrounding the arena pit
-    const beamMat = new THREE.MeshStandardMaterial({
-      color: '#1b222d',
+    const steelWallMat = new THREE.MeshStandardMaterial({
+      color: '#1d2531',
       metalness: 0.84,
+      roughness: 0.44,
+    });
+    const gunmetalMat = new THREE.MeshStandardMaterial({
+      color: '#384353',
+      metalness: 0.86,
+      roughness: 0.34,
+    });
+    const darkArmorMat = new THREE.MeshStandardMaterial({
+      color: '#171d27',
+      metalness: 0.88,
       roughness: 0.42,
     });
+    const pipeMat = new THREE.MeshStandardMaterial({
+      color: '#293342',
+      metalness: 0.86,
+      roughness: 0.36,
+    });
+    const amberSlitMat = new THREE.MeshBasicMaterial({
+      color: '#ff9626',
+      toneMapped: false,
+    });
+    const cyanLedMat = new THREE.MeshBasicMaterial({
+      color: '#22e6f2',
+      toneMapped: false,
+    });
+
+    // Geometry batching buckets (collapses ~230 static meshes into 7 single-pass draw calls!)
+    const steelWallGeos: THREE.BufferGeometry[] = [];
+    const darkArmorBunkerGeos: THREE.BufferGeometry[] = [];
+    const gunmetalBunkerGeos: THREE.BufferGeometry[] = [];
+    const pipeGeos: THREE.BufferGeometry[] = [];
+    const gunmetalRimGeos: THREE.BufferGeometry[] = [];
+    const darkArmorRimGeos: THREE.BufferGeometry[] = [];
+    const amberLedGeos: THREE.BufferGeometry[] = [];
+    const cyanLedGeos: THREE.BufferGeometry[] = [];
+
+    const tmpMat4 = new THREE.Matrix4();
+    const tmpPos = new THREE.Vector3();
+    const tmpEuler = new THREE.Euler();
+    const tmpQ = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3(1, 1, 1);
+
+    const pushGeo = (
+      bucket: THREE.BufferGeometry[],
+      rawGeo: THREE.BufferGeometry,
+      matrix: THREE.Matrix4
+    ) => {
+      const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+      rawGeo.dispose();
+      g.deleteAttribute('uv');
+      g.applyMatrix4(matrix);
+      bucket.push(g);
+    };
+
+    const pushPlaced = (
+      bucket: THREE.BufferGeometry[],
+      rawGeo: THREE.BufferGeometry,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ) => {
+      tmpPos.set(x, y, z);
+      tmpEuler.set(rx, ry, rz);
+      tmpQ.setFromEuler(tmpEuler);
+      tmpMat4.compose(tmpPos, tmpQ, tmpScale);
+      pushGeo(bucket, rawGeo, tmpMat4);
+    };
+
+    const flushBucket = (
+      bucket: THREE.BufferGeometry[],
+      mat: THREE.Material,
+      castShadow = false,
+      receiveShadow = false
+    ) => {
+      if (bucket.length === 0) return;
+      const merged = mergeGeometries(bucket, false);
+      for (const g of bucket) g.dispose();
+      if (!merged) return;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      this.scene.add(mesh);
+    };
+
+    // =========================================================================
+    // 1. ENCLOSED CYBER-BUNKER ROOM ARCHITECTURE (Surrounding the oval pit)
+    // =========================================================================
+    const pitFloor = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1800), pitMat);
+    pitFloor.rotation.x = -Math.PI / 2;
+    pitFloor.position.y = -24;
+    this.scene.add(pitFloor);
+
+    // Sub-pit structural steel girder grid
     for (let i = -3; i <= 3; i++) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(28, 18, 1500), beamMat);
-      beam.position.set(i * 290, -15, 0);
-      this.scene.add(beam);
+      pushPlaced(steelWallGeos, new THREE.BoxGeometry(24, 16, 1300), i * 235, -16, 0);
     }
     for (let j = -2; j <= 2; j++) {
-      const pipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(11, 11, 2100, 12),
-        beamMat
-      );
-      pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(0, -13, j * 255);
-      this.scene.add(pipe);
+      pushPlaced(steelWallGeos, new THREE.BoxGeometry(1750, 12, 20), 0, -18, j * 205);
     }
 
-    // 2. Back Bunker Bulkhead Wall + Illuminated TURA Industrial Marquee Signboard!
-    const bulkheadGroup = new THREE.Group();
-    bulkheadGroup.position.set(0, 0, -ARENA_RY - 82);
+    // Helper: Build X-braced industrial steel truss column into static buckets
+    const addTrussColumn = (x: number, z: number, rotY = 0) => {
+      const parentMat = new THREE.Matrix4().makeRotationY(rotY).setPosition(x, 0, z);
+      const addPart = (
+        bucket: THREE.BufferGeometry[],
+        geo: THREE.BufferGeometry,
+        lx: number,
+        ly: number,
+        lz: number,
+        rz = 0
+      ) => {
+        tmpPos.set(lx, ly, lz);
+        tmpEuler.set(0, 0, rz);
+        tmpQ.setFromEuler(tmpEuler);
+        tmpMat4.compose(tmpPos, tmpQ, tmpScale).premultiply(parentMat);
+        pushGeo(bucket, geo, tmpMat4);
+      };
 
-    const wallBack = new THREE.Mesh(
-      new THREE.BoxGeometry(740, 86, 36),
-      new THREE.MeshStandardMaterial({
-        color: '#151b24',
-        metalness: 0.82,
-        roughness: 0.45,
-      })
-    );
-    wallBack.position.y = 32;
-    bulkheadGroup.add(wallBack);
-
-    // Heavy flanking vertical pipes along bulkhead
-    for (const px of [-260, -230, -200, 200, 230, 260]) {
-      const vPipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(9, 9, 94, 12),
-        beamMat
-      );
-      vPipe.position.set(px, 34, 18);
-      bulkheadGroup.add(vPipe);
-    }
-
-    // Backlit TURA industrial marquee plaque tilted slightly toward overhead camera
-    const signPlaque = new THREE.Mesh(
-      new THREE.BoxGeometry(245, 58, 10),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.bunkerSignMap,
-        emissiveMap: this.textures.bunkerSignEmissive,
-        emissive: '#ffffff',
-        emissiveIntensity: 0.92,
-        metalness: 0.65,
-        roughness: 0.35,
-      })
-    );
-    signPlaque.position.set(0, 44, 24);
-    signPlaque.rotation.x = -0.52;
-    bulkheadGroup.add(signPlaque);
-    this.scene.add(bulkheadGroup);
-
-    // Two soft feathered overhead bunker spotlight glows (no hard cone edges!)
-    const makeSoftShaft = (x: number, rotZ: number) => {
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.textures.glowSprite,
-          color: '#b8dcff',
-          transparent: true,
-          opacity: 0.14,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      sp.position.set(x, 120, -355);
-      sp.scale.set(220, 460, 1);
-      sp.material.rotation = rotZ;
-      this.scene.add(sp);
+      addPart(gunmetalBunkerGeos, new THREE.BoxGeometry(10, 130, 16), -16, 42, 0);
+      addPart(gunmetalBunkerGeos, new THREE.BoxGeometry(10, 130, 16), 16, 42, 0);
+      for (let k = 0; k < 3; k++) {
+        const y = 18 + k * 38;
+        addPart(darkArmorBunkerGeos, new THREE.BoxGeometry(38, 5, 6), 0, y, 2, 0.68);
+        addPart(darkArmorBunkerGeos, new THREE.BoxGeometry(38, 5, 6), 0, y, -2, -0.68);
+      }
     };
-    makeSoftShaft(-330, -0.35);
-    makeSoftShaft(330, 0.35);
 
-    // 3. Radial brushed gunmetal steel deck with recessed grates
+    // Helper: Build heavy conduit pipe run with bolted flange collars
+    const addFlangedPipe = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      radius = 12
+    ) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dy, dz);
+      const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
+      const quat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        dir
+      );
+
+      tmpPos.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
+      tmpMat4.compose(tmpPos, quat, tmpScale);
+      pushGeo(pipeGeos, new THREE.CylinderGeometry(radius, radius, len, 12), tmpMat4);
+
+      for (const f of [0.18, 0.5, 0.82]) {
+        tmpPos.set(x1 + dx * f, y1 + dy * f, z1 + dz * f);
+        tmpMat4.compose(tmpPos, quat, tmpScale);
+        pushGeo(
+          gunmetalBunkerGeos,
+          new THREE.CylinderGeometry(radius * 1.28, radius * 1.28, 7, 12),
+          tmpMat4
+        );
+      }
+    };
+
+    // --- Back Bunker Bulkhead Wall + Center Monument Bay ("TURA") + Flanking Vent Bays ---
+    const backZ = -ARENA_RY - 96; // -408
+    pushPlaced(steelWallGeos, new THREE.BoxGeometry(1760, 125, 34), 0, 38, backZ - 14);
+    pushPlaced(darkArmorBunkerGeos, new THREE.BoxGeometry(1760, 26, 75), 0, -10, backZ + 22);
+    pushPlaced(darkArmorBunkerGeos, new THREE.BoxGeometry(330, 102, 32), 0, 44, backZ + 6);
+
+    const bulkheadPlaque = new THREE.Mesh(
+      new THREE.BoxGeometry(276, 76, 10),
+      new THREE.MeshStandardMaterial({
+        map: this.textures.bulkheadSignMap,
+        emissiveMap: this.textures.bulkheadSignEmissive,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.78,
+        metalness: 0.72,
+        roughness: 0.32,
+      })
+    );
+    bulkheadPlaque.position.set(0, 48, backZ + 25);
+    bulkheadPlaque.rotation.x = -0.38;
+    this.scene.add(bulkheadPlaque);
+
+    for (const side of [-1, 1]) {
+      for (const offset of [158, 178, 198]) {
+        pushPlaced(
+          pipeGeos,
+          new THREE.CylinderGeometry(8.5, 8.5, 110, 10),
+          side * offset,
+          40,
+          backZ + 12
+        );
+      }
+      addTrussColumn(side * 238, backZ + 12);
+      addTrussColumn(side * 585, backZ + 26, side * 0.22);
+
+      // Flanking industrial wall bays with glowing warm amber vertical vents
+      const bayX = side * 410;
+      pushPlaced(darkArmorBunkerGeos, new THREE.BoxGeometry(118, 48, 18), bayX, 58, backZ + 8);
+      for (const sx of [-28, 0, 28]) {
+        pushPlaced(amberLedGeos, new THREE.BoxGeometry(9, 26, 4), bayX + sx, 58, backZ + 18);
+      }
+
+      // Twin heavy conduit pipes sweeping from back wall around upper & lower corners + elbow joints
+      addFlangedPipe(side * 265, 16, backZ + 36, side * 535, 12, backZ + 72, 13);
+      addFlangedPipe(side * 265, -2, backZ + 48, side * 545, -4, backZ + 86, 10);
+      addFlangedPipe(side * 535, 12, backZ + 72, side * 695, 8, -165, 13);
+      pushPlaced(
+        gunmetalBunkerGeos,
+        new THREE.SphereGeometry(16.5, 12, 10),
+        side * 535,
+        12,
+        backZ + 72
+      );
+
+      addFlangedPipe(side * 530, 6, 290, side * 700, 10, 155, 13);
+      addFlangedPipe(side * 370, -4, 355, side * 545, 4, 292, 11);
+      pushPlaced(
+        gunmetalBunkerGeos,
+        new THREE.SphereGeometry(16.5, 12, 10),
+        side * 535,
+        5,
+        291
+      );
+
+      pushPlaced(
+        gunmetalBunkerGeos,
+        new THREE.BoxGeometry(74, 46, 52),
+        side * 605,
+        12,
+        315,
+        0,
+        -side * 0.55,
+        0
+      );
+      pushPlaced(
+        amberLedGeos,
+        new THREE.BoxGeometry(18, 5, 4),
+        side * 585,
+        26,
+        295,
+        0,
+        -side * 0.55,
+        0
+      );
+
+      // Left & Right Side Bunker Bulkheads + Steel Catwalk Bridges
+      pushPlaced(steelWallGeos, new THREE.BoxGeometry(44, 135, 680), side * 755, 42, 0);
+      pushPlaced(darkArmorBunkerGeos, new THREE.BoxGeometry(26, 86, 126), side * 732, 36, -15);
+      pushPlaced(amberLedGeos, new THREE.BoxGeometry(6, 7, 68), side * 718, 70, -15);
+      pushPlaced(darkArmorBunkerGeos, new THREE.BoxGeometry(130, 8, 56), side * 662, 18, 0);
+      for (const rz of [-25, 25]) {
+        pushPlaced(gunmetalBunkerGeos, new THREE.BoxGeometry(130, 14, 4), side * 662, 28, rz);
+      }
+    }
+
+    // Two diagonal overhead volumetric spotlight beams (top-left & top-right, zero hard edges!)
+    const makeSpotlightBeam = (x: number, tiltZ: number) => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.textures.spotlightBeam,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const beam = new THREE.Mesh(new THREE.PlaneGeometry(250, 440), mat);
+      beam.position.set(x, 118, -285);
+      beam.rotation.x = -0.68;
+      beam.rotation.z = tiltZ;
+      this.scene.add(beam);
+    };
+    makeSpotlightBeam(-315, -0.32);
+    makeSpotlightBeam(315, 0.32);
+
+    // =========================================================================
+    // 2. 1:1 PLANAR RECTANGULAR-PLATE STEEL ARENA DECK
+    // =========================================================================
+    const deckBaseGeo = new THREE.CylinderGeometry(1, 1, 16, 96);
+    deckBaseGeo.scale(ARENA_RX + 38, 1, ARENA_RY + 38);
+    deckBaseGeo.translate(0, -8.2, 0);
+    pushGeo(darkArmorBunkerGeos, deckBaseGeo, new THREE.Matrix4());
+
     const deckMat = new THREE.MeshStandardMaterial({
       map: this.textures.deckMap,
       bumpMap: this.textures.deckBump,
-      bumpScale: 2.6,
+      bumpScale: 2.2,
       roughnessMap: this.textures.deckRoughness,
-      metalness: 0.56,
-      roughness: 0.58,
+      metalness: 0.62,
+      roughness: 0.52,
     });
-    const deckGeo = new THREE.CylinderGeometry(1, 1, 14, 96);
-    const deckMesh = new THREE.Mesh(deckGeo, deckMat);
-    deckMesh.scale.set(ARENA_RX + 38, 1, ARENA_RY + 38);
-    deckMesh.position.y = -7;
-    deckMesh.receiveShadow = true;
-    this.scene.add(deckMesh);
+    const deckSurface = new THREE.Mesh(
+      createEllipticalDeckGeometry(ARENA_RX + 34, ARENA_RY + 34, 128),
+      deckMat
+    );
+    deckSurface.position.y = 0;
+    deckSurface.receiveShadow = true;
+    this.scene.add(deckSurface);
 
-    // Recessed paddle guide channel ring
+    // Subtle recessed paddle track guide ring
     const guideCurve = createOvalCurve(
       ARENA_RX - PADDLE_INSET - PADDLE_THICKNESS * 0.5,
       ARENA_RY - PADDLE_INSET - PADDLE_THICKNESS * 0.5,
-      0.8,
+      0.5,
       96
     );
     const guideTube = new THREE.Mesh(
-      new THREE.TubeGeometry(guideCurve, 120, 1.6, 6, true),
+      new THREE.TubeGeometry(guideCurve, 120, 1.3, 6, true),
       new THREE.MeshBasicMaterial({
         color: '#22e6f2',
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.16,
       })
     );
     this.scene.add(guideTube);
 
-    // 4. Sculpted Multi-Layered Armored Oval Containment Wall
-    const gunmetalMat = new THREE.MeshStandardMaterial({
-      color: '#262e3a',
-      metalness: 0.86,
-      roughness: 0.36,
-    });
-    const darkArmorMat = new THREE.MeshStandardMaterial({
-      color: '#151b24',
-      metalness: 0.88,
-      roughness: 0.44,
-    });
+    // =========================================================================
+    // 3. MULTI-LAYERED SEGMENTED ARMORED OVAL CONTAINMENT WALL
+    // =========================================================================
+    const chassisCurve = createOvalCurve(ARENA_RX + 22, ARENA_RY + 22, 11, 96);
+    const chassisGeo = new THREE.TubeGeometry(chassisCurve, 128, 22, 10, true);
+    chassisGeo.scale(1, 0.72, 1);
+    pushGeo(darkArmorRimGeos, chassisGeo, new THREE.Matrix4());
 
-    const outerWallCurve = createOvalCurve(ARENA_RX + 22, ARENA_RY + 22, 12, 96);
-    const outerWall = new THREE.Mesh(
-      new THREE.TubeGeometry(outerWallCurve, 128, 22, 12, true),
-      gunmetalMat
-    );
-    outerWall.scale.set(1, 0.84, 1);
-    outerWall.castShadow = true;
-    outerWall.receiveShadow = true;
-    this.scene.add(outerWall);
+    // 44 Individual Beveled Brushed-Gunmetal Armor Plates encircling the track!
+    const segCount = 44;
+    const armorRx = ARENA_RX + 20;
+    const armorRy = ARENA_RY + 20;
+    for (let i = 0; i < segCount; i++) {
+      const t = (i / segCount) * Math.PI * 2;
+      const dt = (Math.PI * 2) / segCount;
+      const x = Math.cos(t) * armorRx;
+      const z = Math.sin(t) * armorRy;
+      const dx = (Math.cos(t + dt * 0.5) - Math.cos(t - dt * 0.5)) * armorRx;
+      const dz = (Math.sin(t + dt * 0.5) - Math.sin(t - dt * 0.5)) * armorRy;
+      const chord = Math.hypot(dx, dz);
+      const normalAngle = Math.atan2(
+        armorRx * Math.sin(t),
+        armorRy * Math.cos(t)
+      );
 
-    // Outer hazard-stripe industrial collar ring
-    const hazardCurve = createOvalCurve(ARENA_RX + 43, ARENA_RY + 43, 8, 96);
-    const hazardRing = new THREE.Mesh(
-      new THREE.TubeGeometry(hazardCurve, 128, 12, 8, true),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.hazardMap,
-        metalness: 0.35,
-        roughness: 0.62,
-      })
-    );
-    hazardRing.scale.set(1, 0.45, 1);
-    hazardRing.receiveShadow = true;
-    this.scene.add(hazardRing);
+      const segMat = new THREE.Matrix4()
+        .makeRotationY(-normalAngle)
+        .setPosition(x, 15.5, z);
 
-    // Glowing Electric-Teal inner containment rail (rich saturated cyan!)
+      pushGeo(
+        gunmetalRimGeos,
+        new THREE.BoxGeometry(27, 17, chord * 0.87),
+        segMat
+      );
+
+      // Leave clean recessed saddle at top-center (z < -310, |x| < 140) where the Rim TURA Plaque mounts!
+      const isUnderRimSign = z < -310 && Math.abs(x) < 140;
+      if (!isUnderRimSign) {
+        const capMat4 = new THREE.Matrix4()
+          .makeTranslation(-1.5, 10, 0)
+          .premultiply(segMat);
+        pushGeo(
+          steelWallGeos,
+          new THREE.BoxGeometry(17, 4.5, chord * 0.82),
+          capMat4
+        );
+      }
+
+      if (i % 4 === 2 && !isUnderRimSign) {
+        const ledMat4 = new THREE.Matrix4()
+          .makeTranslation(12.5, 8.8, 0)
+          .premultiply(segMat);
+        pushGeo(amberLedGeos, new THREE.BoxGeometry(3.2, 2.6, 8), ledMat4);
+      }
+    }
+
+    // Inner Glowing Electric-Teal Containment Rail
     this.innerRailMat = new THREE.MeshStandardMaterial({
-      color: '#0ecfe0',
+      color: '#12d8ea',
       emissive: '#0ecfe0',
-      emissiveIntensity: 1.35,
+      emissiveIntensity: 1.32,
       metalness: 0.2,
       roughness: 0.2,
     });
-    const innerRailCurve = createOvalCurve(ARENA_RX + 1, ARENA_RY + 1, 15, 96);
+    const innerRailCurve = createOvalCurve(ARENA_RX + 1.5, ARENA_RY + 1.5, 14.5, 96);
     const innerRail = new THREE.Mesh(
-      new THREE.TubeGeometry(innerRailCurve, 128, 3.4, 8, true),
+      new THREE.TubeGeometry(innerRailCurve, 128, 3.3, 8, true),
       this.innerRailMat
     );
     this.scene.add(innerRail);
 
-    // Glowing Fiery Hazard-Amber outer energy rail atop armored rim (deep amber-orange!)
+    // Outer Glowing Fiery Amber-Orange Containment Rail
     this.outerRailMat = new THREE.MeshStandardMaterial({
-      color: '#ff8014',
-      emissive: '#ff7008',
-      emissiveIntensity: 1.4,
+      color: '#ff881c',
+      emissive: '#ff740c',
+      emissiveIntensity: 1.38,
       metalness: 0.2,
       roughness: 0.2,
     });
-    const outerRailCurve = createOvalCurve(ARENA_RX + 22, ARENA_RY + 22, 28, 96);
+    const outerRailCurve = createOvalCurve(ARENA_RX + 35, ARENA_RY + 35, 21.5, 96);
     const outerRail = new THREE.Mesh(
-      new THREE.TubeGeometry(outerRailCurve, 128, 3.2, 8, true),
+      new THREE.TubeGeometry(outerRailCurve, 128, 3.1, 8, true),
       this.outerRailMat
     );
     this.scene.add(outerRail);
 
-    // 10 chunky riveted steel structural clamps straddling the oval containment rim
-    const clampCount = 10;
-    for (let i = 0; i < clampCount; i++) {
-      const t = (i / clampCount) * Math.PI * 2 + Math.PI / 10;
-      const cx = Math.cos(t) * (ARENA_RX + 24);
-      const cz = Math.sin(t) * (ARENA_RY + 24);
+    // Recessed Outer Hazard-Stripe Industrial Apron + Dark Steel Outer Framing Curb
+    const hazardCurve = createOvalCurve(ARENA_RX + 48, ARENA_RY + 48, 8.5, 96);
+    const hazardRing = new THREE.Mesh(
+      new THREE.TubeGeometry(hazardCurve, 128, 10.5, 8, true),
+      new THREE.MeshStandardMaterial({
+        map: this.textures.hazardMap,
+        metalness: 0.42,
+        roughness: 0.6,
+      })
+    );
+    hazardRing.scale.set(1, 0.38, 1);
+    hazardRing.receiveShadow = true;
+    this.scene.add(hazardRing);
+
+    const outerCurbCurve = createOvalCurve(ARENA_RX + 58, ARENA_RY + 58, 8, 96);
+    const outerCurbGeo = new THREE.TubeGeometry(outerCurbCurve, 128, 5.5, 8, true);
+    outerCurbGeo.scale(1, 0.95, 1);
+    pushGeo(darkArmorBunkerGeos, outerCurbGeo, new THREE.Matrix4());
+
+    // Second Tactical "TURA" Plaque with Cyan Circuit Wings mounted cleanly on top-center rim!
+    pushPlaced(
+      darkArmorRimGeos,
+      new THREE.BoxGeometry(244, 42, 8),
+      0,
+      27.5,
+      -(ARENA_RY + 19),
+      -0.84,
+      0,
+      0
+    );
+
+    const rimSignFace = new THREE.Mesh(
+      new THREE.BoxGeometry(236, 38, 3),
+      new THREE.MeshStandardMaterial({
+        map: this.textures.rimSignMap,
+        emissiveMap: this.textures.rimSignEmissive,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.95,
+        metalness: 0.68,
+        roughness: 0.3,
+      })
+    );
+    rimSignFace.position.set(0, 30.8, -(ARENA_RY + 16));
+    rimSignFace.rotation.x = -0.84;
+    this.scene.add(rimSignFace);
+
+    // 10 Symmetrical Heavy Twin-Ribbed Steel Arch Clamps straddling the entire containment rim
+    const clampAngles = [
+      -Math.PI / 2 - 0.33, // Top-left framing TURA rim plaque
+      -Math.PI / 2 + 0.33, // Top-right framing TURA rim plaque
+      -Math.PI / 2 - 0.95, // Upper-left curve
+      -Math.PI / 2 + 0.95, // Upper-right curve
+      Math.PI,             // Mid-left (9 o'clock catwalk anchor)
+      0,                   // Mid-right (3 o'clock catwalk anchor)
+      Math.PI / 2 + 0.95,  // Lower-left curve
+      Math.PI / 2 - 0.95,  // Lower-right curve
+      Math.PI / 2 + 0.33,  // Bottom-left framing front paddle zone
+      Math.PI / 2 - 0.33,  // Bottom-right framing front paddle zone
+    ];
+
+    for (let i = 0; i < clampAngles.length; i++) {
+      const t = clampAngles[i];
+      const cx = Math.cos(t) * (ARENA_RX + 28);
+      const cz = Math.sin(t) * (ARENA_RY + 28);
       const normalAngle = Math.atan2(
-        Math.sin(t) / ARENA_RY,
-        Math.cos(t) / ARENA_RX
+        (ARENA_RX + 28) * Math.sin(t),
+        (ARENA_RY + 28) * Math.cos(t)
       );
 
-      const clampGroup = new THREE.Group();
-      clampGroup.position.set(cx, 17, cz);
-      clampGroup.rotation.y = -normalAngle;
+      const clampMat = new THREE.Matrix4()
+        .makeRotationY(-normalAngle)
+        .setPosition(cx, 15, cz);
 
-      const clampBody = new THREE.Mesh(
-        new THREE.BoxGeometry(50, 28, 30),
-        darkArmorMat
+      const addClampPart = (
+        bucket: THREE.BufferGeometry[],
+        geo: THREE.BufferGeometry,
+        lx: number,
+        ly: number,
+        lz: number
+      ) => {
+        const m = new THREE.Matrix4()
+          .makeTranslation(lx, ly, lz)
+          .premultiply(clampMat);
+        pushGeo(bucket, geo, m);
+      };
+
+      addClampPart(darkArmorRimGeos, new THREE.BoxGeometry(62, 24, 34), 0, 0, 0);
+      for (const rz of [-11.5, 11.5]) {
+        addClampPart(gunmetalRimGeos, new THREE.BoxGeometry(58, 30, 8.5), -1, 2.5, rz);
+      }
+      addClampPart(steelWallGeos, new THREE.BoxGeometry(20, 34, 38), 28, -9, 0);
+      addClampPart(
+        i % 3 === 0 ? cyanLedGeos : amberLedGeos,
+        new THREE.BoxGeometry(5, 3, 12),
+        -25,
+        13.5,
+        0
       );
-      clampBody.castShadow = true;
-      clampBody.receiveShadow = true;
-      clampGroup.add(clampBody);
-
-      const clampCap = new THREE.Mesh(
-        new THREE.BoxGeometry(36, 7, 18),
-        gunmetalMat
-      );
-      clampCap.position.y = 16;
-      clampGroup.add(clampCap);
-
-      const led = new THREE.Mesh(
-        new THREE.BoxGeometry(6, 3.5, 11),
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? '#ff9f2e' : '#22e6f2',
-          toneMapped: false,
-        })
-      );
-      led.position.set(-16, 16, 0);
-      clampGroup.add(led);
-
-      this.scene.add(clampGroup);
+      addClampPart(amberLedGeos, new THREE.BoxGeometry(5, 3.5, 14), 22, 13.5, 0);
     }
 
-    // 5. Energy Shield barrier wall (visible when Shield power-up is active)
+    // Flush all static geometry buckets into 8 single-call batched meshes!
+    flushBucket(steelWallGeos, steelWallMat, false, false);
+    flushBucket(darkArmorBunkerGeos, darkArmorMat, false, false);
+    flushBucket(gunmetalBunkerGeos, gunmetalMat, false, false);
+    flushBucket(pipeGeos, pipeMat, false, false);
+    flushBucket(darkArmorRimGeos, darkArmorMat, true, true);
+    flushBucket(gunmetalRimGeos, gunmetalMat, true, true);
+    flushBucket(amberLedGeos, amberSlitMat, false, false);
+    flushBucket(cyanLedGeos, cyanLedMat, false, false);
+
+    // 4. Energy Shield barrier wall (visible when Shield power-up is active)
     this.shieldMat = new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -574,30 +937,34 @@ export class Industrial3DRenderer {
     this.shieldMesh.visible = false;
     this.scene.add(this.shieldMesh);
 
-    // 6. Atmospheric industrial bunker steam/mist around perimeter
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2;
-      const distX = ARENA_RX + 115 + Math.random() * 65;
-      const distZ = ARENA_RY + 82 + Math.random() * 48;
+    // 5. Atmospheric industrial bunker steam/mist drifting over corners & side pipes
+    const mistAngles = [
+      -2.75, -2.35, -0.78, -0.38, 0.05, 0.45, 0.85, 2.28, 2.68, 3.1, -1.9, 1.9,
+      -0.15, 3.25,
+    ];
+    for (let i = 0; i < mistAngles.length; i++) {
+      const ang = mistAngles[i];
+      const distX = ARENA_RX + 78 + (i % 3) * 32;
+      const distZ = ARENA_RY + 62 + (i % 2) * 26;
       const mat = new THREE.SpriteMaterial({
         map: this.textures.mistSprite,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.42,
         depthWrite: false,
       });
       const sp = new THREE.Sprite(mat);
       const bx = Math.cos(ang) * distX;
       const bz = Math.sin(ang) * distZ;
-      sp.position.set(bx, 18 + Math.random() * 24, bz);
-      const sz = 230 + Math.random() * 145;
+      sp.position.set(bx, 22 + (i % 3) * 8, bz);
+      const sz = 240 + (i % 4) * 42;
       sp.scale.set(sz, sz, 1);
       this.scene.add(sp);
       this.mistSprites.push({
         sprite: sp,
         baseX: bx,
         baseZ: bz,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.25 + Math.random() * 0.35,
+        phase: i * 1.1,
+        speed: 0.24 + (i % 4) * 0.07,
       });
     }
   }
@@ -608,20 +975,22 @@ export class Industrial3DRenderer {
     const bodyGeo = createCurvedStripGeometry(PADDLE_SEGS);
     const railGeo = createCurvedStripGeometry(PADDLE_SEGS);
 
+    // Chunky brushed gunmetal-bronze hover-pod carapace
     const bodyMat = new THREE.MeshStandardMaterial({
-      color: isTwin ? '#1e3a5f' : '#353f4f',
-      emissive: isTwin ? '#0ea5e9' : '#18202c',
-      emissiveIntensity: isTwin ? 0.65 : 0.2,
+      color: isTwin ? '#203c60' : '#3d4756',
+      emissive: isTwin ? '#0ea5e9' : '#1b222c',
+      emissiveIntensity: isTwin ? 0.55 : 0.16,
       metalness: 0.88,
       roughness: 0.28,
       transparent: isTwin,
-      opacity: isTwin ? 0.82 : 1,
+      opacity: isTwin ? 0.84 : 1,
     });
 
+    // Crisp electric-cyan bumper energy edge (below bloom threshold so it never washes out)
     const railMat = new THREE.MeshStandardMaterial({
-      color: isTwin ? '#38bdf8' : '#18d4e4',
-      emissive: isTwin ? '#38bdf8' : '#18d4e4',
-      emissiveIntensity: 1.0,
+      color: isTwin ? '#38bdf8' : '#1ad4e6',
+      emissive: isTwin ? '#38bdf8' : '#14c8da',
+      emissiveIntensity: 0.92,
       metalness: 0.25,
       roughness: 0.2,
     });
@@ -634,7 +1003,7 @@ export class Industrial3DRenderer {
     const railMesh = new THREE.Mesh(railGeo, railMat);
     group.add(railMesh);
 
-    // Armored mechanical ribs & central glowing sensor core (Cyberpunk 2 robotic paddle!)
+    // 4 Articulated dark armor saddle ribs across the curved pod hull
     const ribMat = new THREE.MeshStandardMaterial({
       color: '#1b222d',
       metalness: 0.9,
@@ -643,55 +1012,82 @@ export class Industrial3DRenderer {
     const ribs: THREE.Mesh[] = [];
     for (let i = 0; i < 4; i++) {
       const rib = new THREE.Mesh(this.boxGeo, ribMat);
-      rib.scale.set(6, 17, 17);
+      rib.scale.set(7.5, 20, 22);
       rib.castShadow = true;
       group.add(rib);
       ribs.push(rib);
     }
 
+    // Central armored turret bezel + glowing cyan reactor eye (matching reference paddle!)
+    const centerBezel = new THREE.Mesh(
+      this.cylGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#252e3b',
+        metalness: 0.9,
+        roughness: 0.28,
+      })
+    );
+    centerBezel.scale.set(13, 6, 13);
+    centerBezel.castShadow = true;
+    group.add(centerBezel);
+
     const centerCore = new THREE.Mesh(
       this.cylGeo,
       new THREE.MeshStandardMaterial({
-        color: '#18d4e4',
-        emissive: '#18d4e4',
+        color: '#22e6f2',
+        emissive: '#18d4e6',
         emissiveIntensity: 0.95,
-        metalness: 0.3,
+        metalness: 0.25,
         roughness: 0.2,
       })
     );
-    centerCore.scale.set(7.5, 4, 7.5);
+    centerCore.scale.set(8, 7.2, 8);
     group.add(centerCore);
 
-    // Armored amber end-cap pods (metallic silhouette, crisp subtle glow)
+    // Sculpted dark gunmetal-bronze end-shoulders (subtle warm metallic rim, not glowing orange discs!)
     const capMat = new THREE.MeshStandardMaterial({
-      color: '#d97b1e',
-      emissive: '#ff7a10',
-      emissiveIntensity: 0.52,
-      metalness: 0.78,
-      roughness: 0.28,
+      color: '#3c4554',
+      emissive: '#d97218',
+      emissiveIntensity: 0.14,
+      metalness: 0.86,
+      roughness: 0.3,
     });
     const leftCap = new THREE.Mesh(this.cylGeo, capMat);
-    leftCap.scale.set(9, 19, 9);
+    leftCap.scale.set(9.5, 19, 9.5);
     leftCap.castShadow = true;
     const rightCap = new THREE.Mesh(this.cylGeo, capMat);
-    rightCap.scale.set(9, 19, 9);
+    rightCap.scale.set(9.5, 19, 9.5);
     rightCap.castShadow = true;
     group.add(leftCap, rightCap);
 
-    // Dual plasma thruster plumes (tone-mapped so they glow cleanly without blinding glare)
+    // Twin physical rear thruster nozzles sticking out the back of the pod
+    const nozzleMat = new THREE.MeshStandardMaterial({
+      color: '#1b222d',
+      emissive: '#14c8e6',
+      emissiveIntensity: 0.65,
+      metalness: 0.9,
+      roughness: 0.28,
+    });
+    const leftNozzle = new THREE.Mesh(this.cylGeo, nozzleMat);
+    leftNozzle.scale.set(6.5, 12, 6.5);
+    const rightNozzle = new THREE.Mesh(this.cylGeo, nozzleMat);
+    rightNozzle.scale.set(6.5, 12, 6.5);
+    group.add(leftNozzle, rightNozzle);
+
+    // Dual cyan-blue plasma thruster exhaust plumes (clearly visible behind hover-pod!)
     const thrusterOuterMat = new THREE.SpriteMaterial({
       map: this.textures.glowSprite,
-      color: '#22e6f2',
+      color: '#1ad8f2',
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const thrusterCoreMat = new THREE.SpriteMaterial({
       map: this.textures.glowSprite,
-      color: '#e0f7ff',
+      color: '#f0fcff',
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -705,7 +1101,7 @@ export class Industrial3DRenderer {
     const laserMat = new THREE.MeshStandardMaterial({
       color: '#f43f5e',
       emissive: '#f43f5e',
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 1.9,
       metalness: 0.6,
       roughness: 0.2,
     });
@@ -724,10 +1120,13 @@ export class Industrial3DRenderer {
       railGeo,
       bodyMat,
       railMat,
+      centerBezel,
       centerCore,
       ribs,
       leftCap,
       rightCap,
+      leftNozzle,
+      rightNozzle,
       leftThruster,
       rightThruster,
       leftThrusterCore,
@@ -754,7 +1153,7 @@ export class Industrial3DRenderer {
   }
 
   private buildEffectPools(): void {
-    // 1. Velocity-stretched HDR blooming welding sparks
+    // 1. Velocity-stretched HDR welding sparks
     const sparkMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       toneMapped: false,
@@ -767,8 +1166,8 @@ export class Industrial3DRenderer {
     // 2. Tumbling 3D shaded gunmetal & glowing armor debris shards
     const shardMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      metalness: 0.82,
-      roughness: 0.34,
+      metalness: 0.84,
+      roughness: 0.32,
     });
     this.shardMesh = new THREE.InstancedMesh(this.boxGeo, shardMat, MAX_SHARDS);
     this.shardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -776,7 +1175,7 @@ export class Industrial3DRenderer {
     this.shardMesh.count = 0;
     this.scene.add(this.shardMesh);
 
-    // 3. Incandescent impact starburst flashes (HDR additive sprites!)
+    // 3. Incandescent impact starburst flashes
     for (let i = 0; i < MAX_FLASHES; i++) {
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -879,9 +1278,9 @@ export class Industrial3DRenderer {
     // 2. Animate perimeter steam mist & containment rails
     for (const m of this.mistSprites) {
       m.sprite.position.x =
-        m.baseX + Math.sin(engine.globalTime * m.speed + m.phase) * 30;
+        m.baseX + Math.sin(engine.globalTime * m.speed + m.phase) * 26;
       m.sprite.position.z =
-        m.baseZ + Math.cos(engine.globalTime * m.speed * 0.8 + m.phase) * 22;
+        m.baseZ + Math.cos(engine.globalTime * m.speed * 0.8 + m.phase) * 18;
     }
 
     if (engine.shieldAlpha > 0.02) {
@@ -890,16 +1289,16 @@ export class Industrial3DRenderer {
         engine.shieldAlpha * (0.2 + 0.08 * Math.sin(engine.globalTime * 10));
       this.innerRailMat.color.set('#facc15');
       this.innerRailMat.emissive.set('#fbbf24');
-      this.innerRailMat.emissiveIntensity = 1.9;
+      this.innerRailMat.emissiveIntensity = 1.8;
     } else {
       this.shieldMesh.visible = false;
-      this.innerRailMat.color.set('#0ecfe0');
+      this.innerRailMat.color.set('#12d8ea');
       this.innerRailMat.emissive.set('#0ecfe0');
       this.innerRailMat.emissiveIntensity =
-        1.25 + 0.18 * Math.sin(engine.globalTime * 3);
+        1.24 + 0.14 * Math.sin(engine.globalTime * 3);
     }
     this.outerRailMat.emissiveIntensity =
-      1.35 + 0.2 * Math.sin(engine.globalTime * 2.2 + 1);
+      1.32 + 0.16 * Math.sin(engine.globalTime * 2.2 + 1);
 
     // 3. Rebuild static level structures when level changes
     const levelSig = `${engine.currentLevelDef.id}-${engine.walls.length}-${engine.bumpers.length}-${engine.vortices.length}`;
@@ -942,7 +1341,7 @@ export class Industrial3DRenderer {
     this.syncFloatingTexts(engine);
 
     if (this.explosionLight.intensity > 600) {
-      this.explosionLight.intensity *= 0.84;
+      this.explosionLight.intensity *= 0.82;
     } else {
       this.explosionLight.intensity = 0;
     }
@@ -955,16 +1354,16 @@ export class Industrial3DRenderer {
     const tanV = Math.tan(fovRad * 0.5);
     const tanH = tanV * this.camera.aspect;
 
-    const padX = this.cssWidth < 760 ? 650 : 675;
-    const padZ = this.cssHeight < 500 ? 415 : 435;
+    const padX = this.cssWidth < 760 ? 655 : 682;
+    const padZ = this.cssHeight < 500 ? 418 : 438;
     const distH = padZ / tanV;
     const distW = padX / tanH;
     const dist = Math.max(distH, distW);
 
     const tilt = this.currentCamTilt;
-    const camZ = dist * (0.015 + tilt * 0.365);
-    const camY = dist * (1.0 - tilt * 0.072);
-    const lookZ = tilt * 6;
+    const camZ = dist * (0.015 + tilt * 0.375);
+    const camY = dist * (1.0 - tilt * 0.075);
+    const lookZ = tilt * 4;
 
     this.camera.position.set(shakeX, camY, camZ + shakeZ);
     this.camera.lookAt(shakeX * 0.4, -8, lookZ + shakeZ * 0.4);
@@ -981,56 +1380,82 @@ export class Industrial3DRenderer {
     this.bumperMeshes = [];
     this.vortexMeshes = [];
 
-    // Indestructible armored bunker deflectors with glowing cyan/amber light strips
+    // Sculpted Armored Bunker Deflector Pylons (matching angled cyan/amber barriers in reference image!)
     for (let wi = 0; wi < engine.walls.length; wi++) {
       const wall = engine.walls[wi];
       const group = new THREE.Group();
       group.position.set(wall.x, 0, wall.y);
       group.rotation.y = -wall.angle;
 
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(wall.w, 22, wall.h),
-        new THREE.MeshStandardMaterial({
-          color: '#323b4a',
-          metalness: 0.9,
-          roughness: 0.3,
-        })
+      const armorMat = new THREE.MeshStandardMaterial({
+        color: '#343e4e',
+        metalness: 0.88,
+        roughness: 0.3,
+      });
+      const darkBaseMat = new THREE.MeshStandardMaterial({
+        color: '#181f2a',
+        metalness: 0.9,
+        roughness: 0.38,
+      });
+
+      // Lower dark plinth
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(wall.w, 8, wall.h + 3),
+        darkBaseMat
       );
-      body.position.y = 11;
+      plinth.position.y = 4;
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      // Upper beveled steel beam
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(8, wall.w - 8), 16, wall.h),
+        armorMat
+      );
+      body.position.y = 15;
       body.castShadow = true;
       body.receiveShadow = true;
       group.add(body);
 
+      // Glowing recessed lower flank energy channels (top stays crisp brushed gunmetal steel!)
       const accent = wi % 2 === 0 ? '#22e6f2' : '#ff9626';
       const stripMat = new THREE.MeshStandardMaterial({
         color: accent,
         emissive: accent,
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 1.25,
         metalness: 0.2,
-        roughness: 0.15,
+        roughness: 0.2,
       });
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(wall.w - 10, 4, Math.max(4.5, wall.h * 0.38)),
+
+      const sideGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(6, wall.w - 16), 4.0, wall.h + 1.8),
         stripMat
       );
-      strip.position.y = 23;
-      group.add(strip);
+      sideGlow.position.y = 8.5;
+      group.add(sideGlow);
 
-      const boltGeo = new THREE.CylinderGeometry(
-        wall.h * 0.58,
-        wall.h * 0.65,
-        26,
-        10
+      const topRidge = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(6, wall.w - 18), 3.0, Math.max(4, wall.h * 0.48)),
+        darkBaseMat
       );
-      const boltMat = new THREE.MeshStandardMaterial({
-        color: '#1b222d',
-        metalness: 0.92,
-        roughness: 0.34,
-      });
-      const bL = new THREE.Mesh(boltGeo, boltMat);
-      bL.position.set(-wall.w * 0.5 + 4, 13, 0);
-      const bR = new THREE.Mesh(boltGeo, boltMat);
-      bR.position.set(wall.w * 0.5 - 4, 13, 0);
+      topRidge.position.y = 23.8;
+      group.add(topRidge);
+
+      // Rounded cylindrical end-turrets with bolt caps
+      const postRadius = Math.max(7, wall.h * 0.62);
+      const postGeo = new THREE.CylinderGeometry(
+        postRadius * 0.92,
+        postRadius,
+        24,
+        14
+      );
+      const bL = new THREE.Mesh(postGeo, armorMat);
+      bL.position.set(-wall.w * 0.5 + 3, 12, 0);
+      bL.castShadow = true;
+      const bR = new THREE.Mesh(postGeo, armorMat);
+      bR.position.set(wall.w * 0.5 - 3, 12, 0);
+      bR.castShadow = true;
       group.add(bL, bR);
 
       this.scene.add(group);
@@ -1063,7 +1488,7 @@ export class Industrial3DRenderer {
       const ringMat = new THREE.MeshStandardMaterial({
         color: bumper.color,
         emissive: bumper.color,
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 1.7,
         metalness: 0.25,
         roughness: 0.15,
       });
@@ -1139,7 +1564,7 @@ export class Industrial3DRenderer {
     for (let i = 0; i < engine.walls.length && i < this.wallMeshes.length; i++) {
       const w = engine.walls[i];
       const wm = this.wallMeshes[i];
-      wm.stripMat.emissiveIntensity = 1.25 + w.hitFlash * 2.2;
+      wm.stripMat.emissiveIntensity = 1.4 + w.hitFlash * 2.0;
     }
 
     for (let i = 0; i < engine.bumpers.length && i < this.bumperMeshes.length; i++) {
@@ -1147,7 +1572,7 @@ export class Industrial3DRenderer {
       const bm = this.bumperMeshes[i];
       const s = 1 + b.hitFlash * 0.24;
       bm.group.scale.set(s, 1 + b.hitFlash * 0.3, s);
-      bm.ringMat.emissiveIntensity = 2.2 + b.hitFlash * 3.2;
+      bm.ringMat.emissiveIntensity = 1.7 + b.hitFlash * 2.6;
     }
 
     for (let i = 0; i < engine.vortices.length && i < this.vortexMeshes.length; i++) {
@@ -1159,19 +1584,22 @@ export class Industrial3DRenderer {
 
   private createBrickVisual(brick: Brick): BrickVisual {
     const group = new THREE.Group();
-    const height = brick.kind === 'boss' ? 32 : brick.kind === 'nova' ? 26 : 20;
+    const height = brick.kind === 'boss' ? 34 : brick.kind === 'nova' ? 29 : 23;
+    const defaultVariant = this.textures.brickEmissiveVariants[0];
 
+    // --- NOVA PLASMA CANISTER (Dark gunmetal rib-cage + glowing molten core windows) ---
     if (brick.kind === 'nova') {
       const radius = Math.min(brick.w, brick.h) * 0.52;
       const bodyMat = new THREE.MeshStandardMaterial({
         map: this.textures.novaMap,
-        emissive: '#ff6600',
-        emissiveIntensity: 1.35,
-        metalness: 0.6,
+        emissiveMap: this.textures.novaEmissive,
+        emissive: '#ffffff',
+        emissiveIntensity: 1.3,
+        metalness: 0.72,
         roughness: 0.32,
       });
       const cyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius, radius * 1.06, height, 18),
+        new THREE.CylinderGeometry(radius * 0.96, radius * 1.02, height, 20),
         bodyMat
       );
       cyl.position.y = height * 0.5;
@@ -1179,34 +1607,67 @@ export class Industrial3DRenderer {
       cyl.receiveShadow = true;
       group.add(cyl);
 
-      const coreMat = new THREE.MeshStandardMaterial({
-        color: '#ffd059',
-        emissive: '#ff7b00',
-        emissiveIntensity: 2.6,
+      // Heavy dark steel top & bottom retaining rims
+      const capRimMat = new THREE.MeshStandardMaterial({
+        color: '#252e3b',
+        metalness: 0.88,
+        roughness: 0.3,
       });
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius * 0.64, radius * 0.64, 3.5, 14),
+      const topRim = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 1.02, radius * 1.02, 4, 20),
+        capRimMat
+      );
+      topRim.position.y = height - 1.5;
+      topRim.castShadow = true;
+      group.add(topRim);
+
+      const botRim = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 1.06, radius * 1.06, 4.5, 20),
+        capRimMat
+      );
+      botRim.position.y = 2.2;
+      group.add(botRim);
+
+      // Recessed glowing orange plasma ring on top cap
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: '#ffb84d',
+        emissive: '#ff7300',
+        emissiveIntensity: 1.45,
+        metalness: 0.3,
+        roughness: 0.2,
+      });
+      const topCoreRing = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 0.56, 2.2, 8, 20),
         coreMat
       );
-      cap.position.y = height + 1.2;
-      group.add(cap);
+      topCoreRing.rotation.x = Math.PI / 2;
+      topCoreRing.position.y = height + 0.8;
+      group.add(topCoreRing);
 
       this.scene.add(group);
-      return { group, bodyMat, coreMat, lastHp: brick.hp, lastDamaged: false };
+      return {
+        group,
+        topMat: bodyMat,
+        coreMat,
+        variantTex: defaultVariant,
+        lastHp: brick.hp,
+        lastDamaged: false,
+      };
     }
 
+    // --- BOSS REACTOR CORE ---
     if (brick.kind === 'boss') {
-      const bodyMat = new THREE.MeshStandardMaterial({
+      const topMat = new THREE.MeshStandardMaterial({
         map: this.textures.brickAlbedo,
-        emissiveMap: this.textures.brickEmissive,
+        emissiveMap: this.textures.brickEmissiveVariants[1],
         emissive: '#ff3b5c',
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 1.9,
         metalness: 0.88,
         roughness: 0.26,
       });
       const base = new THREE.Mesh(
         new THREE.BoxGeometry(brick.w, height, brick.h),
-        bodyMat
+        topMat
       );
       base.position.y = height * 0.5;
       base.castShadow = true;
@@ -1216,7 +1677,7 @@ export class Industrial3DRenderer {
       const coreMat = new THREE.MeshStandardMaterial({
         color: '#ff4d6d',
         emissive: '#ff2a4b',
-        emissiveIntensity: 3.0,
+        emissiveIntensity: 2.2,
         metalness: 0.25,
         roughness: 0.15,
       });
@@ -1229,7 +1690,7 @@ export class Industrial3DRenderer {
         new THREE.MeshStandardMaterial({
           color: '#ff9f2e',
           emissive: '#ff8814',
-          emissiveIntensity: 2.4,
+          emissiveIntensity: 1.8,
           metalness: 0.65,
           roughness: 0.25,
         })
@@ -1249,43 +1710,59 @@ export class Industrial3DRenderer {
       this.scene.add(group);
       return {
         group,
-        bodyMat,
+        topMat,
         coreMat,
         ringMesh,
         hpSprite,
+        variantTex: this.textures.brickEmissiveVariants[1],
         lastHp: brick.hp,
         lastDamaged: false,
       };
     }
 
+    // --- CHUNKY 3D INDUSTRIAL ARMORED CRATE (Dark beveled steel chassis + glowing circuit top + base LED) ---
     const isPrism = brick.kind === 'prism';
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const variantIdx =
+      Math.abs(Math.round(brick.baseX * 0.09 + brick.baseY * 0.13) + brick.id) %
+      this.textures.brickEmissiveVariants.length;
+    const variantTex = this.textures.brickEmissiveVariants[variantIdx];
+
+    // 1. Non-emissive dark gunmetal outer crate hull for crisp 3D silhouette & crate-to-crate separation
+    const lowerHull = new THREE.Mesh(this.boxGeo, this.crateHullMat);
+    lowerHull.scale.set(brick.w - 1, height * 0.78, brick.h - 1);
+    lowerHull.position.y = height * 0.39;
+    lowerHull.castShadow = true;
+    lowerHull.receiveShadow = true;
+    group.add(lowerHull);
+
+    // 2. Stepped top circuit armor plate with crisp glowing PCB / X-Core traces
+    const topMat = new THREE.MeshStandardMaterial({
       map: this.textures.brickAlbedo,
       bumpMap: this.textures.brickBump,
-      bumpScale: 1.8,
-      emissiveMap: this.textures.brickEmissive,
+      bumpScale: 2.0,
+      emissiveMap: variantTex,
       emissive: new THREE.Color(brick.color),
-      emissiveIntensity: isPrism ? 2.5 : 1.95,
-      metalness: 0.86,
+      emissiveIntensity: isPrism ? 1.9 : 1.45,
+      metalness: 0.84,
       roughness: 0.3,
     });
+    const topPlate = new THREE.Mesh(this.boxGeo, topMat);
+    topPlate.scale.set(brick.w * 0.91, height * 0.26, brick.h * 0.89);
+    topPlate.position.y = height * 0.87;
+    group.add(topPlate);
 
-    const lower = new THREE.Mesh(
-      new THREE.BoxGeometry(brick.w, height * 0.78, brick.h),
-      bodyMat
-    );
-    lower.position.y = height * 0.39;
-    lower.castShadow = true;
-    lower.receiveShadow = true;
-    group.add(lower);
-
-    const upper = new THREE.Mesh(
-      new THREE.BoxGeometry(brick.w * 0.88, height * 0.28, brick.h * 0.86),
-      bodyMat
-    );
-    upper.position.y = height * 0.88;
-    upper.castShadow = true;
-    group.add(upper);
+    // 3. Recessed glowing base indicator LED slot at front/back bottom edge
+    const baseLedMat = new THREE.MeshStandardMaterial({
+      color: brick.color,
+      emissive: new THREE.Color(brick.color),
+      emissiveIntensity: 1.35,
+      metalness: 0.2,
+      roughness: 0.2,
+    });
+    const baseLed = new THREE.Mesh(this.boxGeo, baseLedMat);
+    baseLed.scale.set(brick.w * 0.44, 3.0, brick.h + 0.6);
+    baseLed.position.y = 3.4;
+    group.add(baseLed);
 
     let ringMesh: THREE.Mesh | undefined;
     if (isPrism) {
@@ -1294,13 +1771,13 @@ export class Industrial3DRenderer {
         new THREE.MeshStandardMaterial({
           color: '#e0f2fe',
           emissive: '#38f2e6',
-          emissiveIntensity: 2.8,
+          emissiveIntensity: 1.9,
           metalness: 0.2,
           roughness: 0.1,
         })
       );
-      crystal.scale.set(9, 9, 9);
-      crystal.position.y = height + 9;
+      crystal.scale.set(8.5, 8.5, 8.5);
+      crystal.position.y = height + 8.5;
       group.add(crystal);
       ringMesh = crystal;
     }
@@ -1308,8 +1785,10 @@ export class Industrial3DRenderer {
     this.scene.add(group);
     return {
       group,
-      bodyMat,
+      topMat,
+      coreMat: baseLedMat,
       ringMesh,
+      variantTex,
       lastHp: brick.hp,
       lastDamaged: false,
     };
@@ -1334,31 +1813,32 @@ export class Industrial3DRenderer {
 
       const damaged = brick.hp < brick.maxHp;
       if (brick.kind === 'normal' && damaged !== vis.lastDamaged) {
-        vis.bodyMat.emissiveMap = damaged
+        vis.topMat.emissiveMap = damaged
           ? this.textures.brickDamagedEmissive
-          : this.textures.brickEmissive;
-        vis.bodyMat.needsUpdate = true;
+          : vis.variantTex;
+        vis.topMat.needsUpdate = true;
         vis.lastDamaged = damaged;
       }
 
       if (brick.kind === 'prism') {
         const hue = (((engine.globalTime * 0.22 + brick.pulsePhase * 0.1) % 1) + 1) % 1;
-        this.tmpColor.setHSL(hue, 0.94, 0.58);
-        vis.bodyMat.emissive.copy(this.tmpColor);
-        vis.bodyMat.emissiveIntensity = 2.2 + flash * 2.5;
+        this.tmpColor.setHSL(hue, 0.92, 0.56);
+        vis.topMat.emissive.copy(this.tmpColor);
+        vis.topMat.emissiveIntensity = 1.7 + flash * 2.0;
+        if (vis.coreMat) vis.coreMat.emissive.copy(this.tmpColor);
         if (vis.ringMesh) {
           vis.ringMesh.rotation.y = engine.globalTime * 2.4 + brick.pulsePhase;
           vis.ringMesh.rotation.x = engine.globalTime * 1.4;
         }
       } else if (brick.kind === 'nova') {
         const pulse = 0.5 + 0.5 * Math.sin(brick.pulsePhase * 1.6);
-        vis.bodyMat.emissiveIntensity = 0.72 + pulse * 0.45 + flash * 2.2;
+        vis.topMat.emissiveIntensity = 1.15 + pulse * 0.5 + flash * 2.0;
         if (vis.coreMat) {
-          vis.coreMat.emissiveIntensity = 1.25 + pulse * 0.75 + flash * 2.0;
+          vis.coreMat.emissiveIntensity = 1.25 + pulse * 0.65 + flash * 1.8;
         }
       } else if (brick.kind === 'boss') {
         const pulse = 0.5 + 0.5 * Math.sin(brick.pulsePhase * 1.4);
-        vis.bodyMat.emissiveIntensity = 1.35 + pulse * 0.55 + flash * 2.2;
+        vis.topMat.emissiveIntensity = 1.35 + pulse * 0.55 + flash * 2.2;
         if (vis.ringMesh) {
           vis.ringMesh.rotation.z = engine.globalTime * 1.8;
         }
@@ -1374,11 +1854,14 @@ export class Industrial3DRenderer {
         }
       } else {
         if (flash > 0.25) {
-          vis.bodyMat.emissive.set('#ffffff');
-          vis.bodyMat.emissiveIntensity = 2.4;
+          vis.topMat.emissive.set('#ffffff');
+          vis.topMat.emissiveIntensity = 2.1;
         } else {
-          vis.bodyMat.emissive.set(brick.color);
-          vis.bodyMat.emissiveIntensity = 1.35 + (brick.hp > 1 ? 0.2 : 0);
+          vis.topMat.emissive.set(brick.color);
+          vis.topMat.emissiveIntensity = 1.4 + (brick.hp > 1 ? 0.18 : 0);
+          if (vis.coreMat) {
+            vis.coreMat.emissive.set(brick.color);
+          }
         }
       }
     }
@@ -1387,12 +1870,12 @@ export class Industrial3DRenderer {
       if (!aliveIds.has(id)) {
         this.explosionLight.position.set(
           vis.group.position.x,
-          48,
+          44,
           vis.group.position.z
         );
-        this.explosionLight.intensity = 220000;
+        this.explosionLight.intensity = 90000;
         this.scene.remove(vis.group);
-        vis.bodyMat.dispose();
+        vis.topMat.dispose();
         vis.coreMat?.dispose();
         this.brickVisuals.delete(id);
       }
@@ -1410,27 +1893,29 @@ export class Industrial3DRenderer {
     const bodyPos = pv.bodyGeo.getAttribute('position') as THREE.BufferAttribute;
     const railPos = pv.railGeo.getAttribute('position') as THREE.BufferAttribute;
 
-    const topY = 18;
+    const topY = 20.5;
     const botY = 2;
-    const railTopY = 19.5;
+    const railTopY = 21.5;
     const railBotY = 6;
 
     for (let i = 0; i <= PADDLE_SEGS; i++) {
       const frac = i / PADDLE_SEGS;
       const offsetNorm = frac * 2 - 1;
       const s = centerS + offsetNorm * half;
-      const edgeFactor = Math.max(0, Math.abs(offsetNorm) - 0.72) / 0.28;
+      const edgeFactor = Math.max(0, Math.abs(offsetNorm) - 0.68) / 0.32;
+      // Sculpted thicker center pod tapering cleanly into end-caps
+      const podBulge = (1 - offsetNorm * offsetNorm) * 4.5;
       const innerInset =
         PADDLE_INSET + PADDLE_THICKNESS - edgeFactor * edgeFactor * 4.5;
-      const outerInset = PADDLE_INSET - 3;
+      const outerInset = PADDLE_INSET - 5 - podBulge;
 
       const pIn = engine.track.sampleAtS(s, innerInset);
       const pOut = engine.track.sampleAtS(s, outerInset);
-      const pRailOut = engine.track.sampleAtS(s, innerInset - 4.4);
+      const pRailOut = engine.track.sampleAtS(s, innerInset - 4.2);
 
       const baseIdx = i * 4;
       bodyPos.setXYZ(baseIdx + 0, pIn.x, topY, pIn.y);
-      bodyPos.setXYZ(baseIdx + 1, pOut.x, topY - 2, pOut.y);
+      bodyPos.setXYZ(baseIdx + 1, pOut.x, topY - 2.5, pOut.y);
       bodyPos.setXYZ(baseIdx + 2, pOut.x, botY, pOut.y);
       bodyPos.setXYZ(baseIdx + 3, pIn.x, botY, pIn.y);
 
@@ -1453,7 +1938,7 @@ export class Industrial3DRenderer {
         const cap = i === 0 ? pv.leftCap : pv.rightCap;
         const mx = (pIn.x + pOut.x) * 0.5;
         const mz = (pIn.y + pOut.y) * 0.5;
-        cap.position.set(mx, 10.5, mz);
+        cap.position.set(mx, 11, mz);
       }
     }
 
@@ -1462,22 +1947,24 @@ export class Industrial3DRenderer {
     pv.bodyGeo.computeVertexNormals();
     pv.railGeo.computeVertexNormals();
 
-    // Position armored mechanical ribs & central sensor core along the curved spine
-    const ribFracs = [-0.62, -0.24, 0.24, 0.62];
+    // Articulated dark armor ribs across the curved pod
+    const ribFracs = [-0.6, -0.26, 0.26, 0.6];
     for (let r = 0; r < pv.ribs.length; r++) {
       const sample = engine.track.sampleAtS(
         centerS + ribFracs[r] * half,
-        PADDLE_INSET + PADDLE_THICKNESS * 0.45
+        PADDLE_INSET + PADDLE_THICKNESS * 0.28
       );
-      pv.ribs[r].position.set(sample.x, 11.5, sample.y);
+      pv.ribs[r].position.set(sample.x, 12.2, sample.y);
       pv.ribs[r].rotation.y = Math.atan2(sample.nx, sample.ny);
     }
 
+    // Central armored turret bezel + glowing cyan core sensor
     const centerSample = engine.track.sampleAtS(
       centerS,
-      PADDLE_INSET + PADDLE_THICKNESS * 0.46
+      PADDLE_INSET + PADDLE_THICKNESS * 0.24
     );
-    pv.centerCore.position.set(centerSample.x, 18.2, centerSample.y);
+    pv.centerBezel.position.set(centerSample.x, 19.5, centerSample.y);
+    pv.centerCore.position.set(centerSample.x, 20.2, centerSample.y);
 
     // Rail & core color reactive to active bonus
     const railColor = isTwin
@@ -1489,25 +1976,37 @@ export class Industrial3DRenderer {
           : '#22e6f2';
     pv.railMat.color.set(hitFlash > 0.25 ? '#ffffff' : railColor);
     pv.railMat.emissive.set(hitFlash > 0.25 ? '#ffffff' : railColor);
-    pv.railMat.emissiveIntensity = 1.0 + hitFlash * 1.4;
+    pv.railMat.emissiveIntensity = 0.92 + hitFlash * 1.2;
 
-    // Subtle plasma thruster plumes
+    // Twin physical rear thruster nozzles + cyan plasma exhaust plumes (elevated clear of inner rim!)
     const speedFactor = Math.min(1, Math.abs(engine.paddleVelocity) / 1450);
-    const tLeft = engine.track.sampleAtS(centerS - half * 0.52, PADDLE_INSET - 11);
-    const tRight = engine.track.sampleAtS(centerS + half * 0.52, PADDLE_INSET - 11);
-    const flameSize = 15 + speedFactor * 24 + Math.sin(engine.globalTime * 30) * 2;
-    const coreSize = flameSize * 0.44;
-    const flameColor = speedFactor > 0.35 ? '#ff9626' : '#22e6f2';
+    const nLeft = engine.track.sampleAtS(centerS - half * 0.42, PADDLE_INSET - 6);
+    const nRight = engine.track.sampleAtS(centerS + half * 0.42, PADDLE_INSET - 6);
 
-    pv.leftThruster.position.set(tLeft.x, 9.5, tLeft.y);
-    pv.rightThruster.position.set(tRight.x, 9.5, tRight.y);
+    // Aim cylinder nozzles outward along (-nx, 0, -ny)
+    this.tmpDir.set(-nLeft.nx, 0, -nLeft.ny).normalize();
+    pv.leftNozzle.position.set(nLeft.x, 16.5, nLeft.y);
+    pv.leftNozzle.quaternion.setFromUnitVectors(this.upVec, this.tmpDir);
+
+    this.tmpDir.set(-nRight.nx, 0, -nRight.ny).normalize();
+    pv.rightNozzle.position.set(nRight.x, 16.5, nRight.y);
+    pv.rightNozzle.quaternion.setFromUnitVectors(this.upVec, this.tmpDir);
+
+    const tLeft = engine.track.sampleAtS(centerS - half * 0.42, PADDLE_INSET - 13);
+    const tRight = engine.track.sampleAtS(centerS + half * 0.42, PADDLE_INSET - 13);
+    const flameSize = 24 + speedFactor * 22 + Math.sin(engine.globalTime * 32) * 2;
+    const coreSize = flameSize * 0.48;
+    const flameColor = speedFactor > 0.55 ? '#66e6ff' : '#1ee2f5';
+
+    pv.leftThruster.position.set(tLeft.x, 18.5, tLeft.y);
+    pv.rightThruster.position.set(tRight.x, 18.5, tRight.y);
     pv.leftThruster.scale.set(flameSize, flameSize, 1);
     pv.rightThruster.scale.set(flameSize, flameSize, 1);
     pv.leftThruster.material.color.set(flameColor);
     pv.rightThruster.material.color.set(flameColor);
 
-    pv.leftThrusterCore.position.set(tLeft.x, 9.8, tLeft.y);
-    pv.rightThrusterCore.position.set(tRight.x, 9.8, tRight.y);
+    pv.leftThrusterCore.position.set(tLeft.x, 19.0, tLeft.y);
+    pv.rightThrusterCore.position.set(tRight.x, 19.0, tRight.y);
     pv.leftThrusterCore.scale.set(coreSize, coreSize, 1);
     pv.rightThrusterCore.scale.set(coreSize, coreSize, 1);
 
@@ -1524,9 +2023,9 @@ export class Industrial3DRenderer {
         centerS + half * 0.84,
         PADDLE_INSET + PADDLE_THICKNESS + 3
       );
-      pv.leftLaser.position.set(lSample.x, 14.5, lSample.y);
+      pv.leftLaser.position.set(lSample.x, 15, lSample.y);
       pv.leftLaser.rotation.y = Math.atan2(lSample.nx, lSample.ny);
-      pv.rightLaser.position.set(rSample.x, 14.5, rSample.y);
+      pv.rightLaser.position.set(rSample.x, 15, rSample.y);
       pv.rightLaser.rotation.y = Math.atan2(rSample.nx, rSample.ny);
     }
   }
@@ -1562,12 +2061,16 @@ export class Industrial3DRenderer {
 
   private createBallVisual(): BallVisual {
     const group = new THREE.Group();
+    // Dark brushed metallic sphere with glowing golden-amber molten energy seams
+    // Keeps outer circular silhouette 100% crisp while looking molten & industrial!
     const coreMat = new THREE.MeshStandardMaterial({
-      color: '#cfdbe8',
-      emissive: '#ff8c24',
-      emissiveIntensity: 0.36,
-      metalness: 0.82,
-      roughness: 0.22,
+      map: this.textures.ballMap,
+      emissiveMap: this.textures.ballEmissive,
+      color: '#d8e2ec',
+      emissive: '#ff9824',
+      emissiveIntensity: 0.72,
+      metalness: 0.84,
+      roughness: 0.24,
     });
     const coreMesh = new THREE.Mesh(this.sphereGeo, coreMat);
     coreMesh.castShadow = true;
@@ -1578,12 +2081,12 @@ export class Industrial3DRenderer {
         map: this.textures.glowSprite,
         color: '#ff9626',
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.13,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    halo.scale.set(18, 18, 1);
+    halo.scale.set(17, 17, 1);
     group.add(halo);
     this.scene.add(group);
 
@@ -1604,18 +2107,25 @@ export class Industrial3DRenderer {
       trailMeshes.push(m);
     }
 
-    return { group, coreMesh, coreMat, halo, trailMeshes };
+    return {
+      group,
+      coreMesh,
+      coreMat,
+      halo,
+      trailMeshes,
+      lastX: 0,
+      lastZ: 0,
+    };
   }
 
   private syncBalls(engine: GameEngine): void {
     const isFireball = engine.effects.has('fireball');
     const isPower = engine.effects.has('power');
-    // Crisp brushed-metal sphere with unmistakable circular silhouette & subtle rim aura
     const ballColor = isFireball
-      ? '#ff5514'
+      ? '#ff5814'
       : isPower
         ? '#f43f5e'
-        : '#ff8c24';
+        : '#ff9824';
 
     const aliveIds = new Set<number>();
 
@@ -1625,23 +2135,34 @@ export class Industrial3DRenderer {
       let vis = this.ballVisuals.get(ball.id);
       if (!vis) {
         vis = this.createBallVisual();
+        vis.lastX = ball.x;
+        vis.lastZ = ball.y;
         this.ballVisuals.set(ball.id, vis);
       }
 
+      // Physical rolling rotation of the molten-seam sphere
+      const dx = ball.x - vis.lastX;
+      const dz = ball.y - vis.lastZ;
+      vis.lastX = ball.x;
+      vis.lastZ = ball.y;
+      const r = Math.max(4, ball.radius);
+      vis.coreMesh.rotation.x += dz / r;
+      vis.coreMesh.rotation.z -= dx / r;
+
       vis.group.position.set(ball.x, 12.5, ball.y);
-      vis.coreMesh.scale.setScalar(ball.radius * 1.04);
-      vis.coreMat.color.set(isFireball ? '#ffd6a5' : '#cfdbe8');
+      vis.coreMesh.scale.setScalar(ball.radius * 1.05);
+      vis.coreMat.color.set(isFireball ? '#ffd8a8' : '#d8e2ec');
       vis.coreMat.emissive.set(ballColor);
-      vis.coreMat.emissiveIntensity = isFireball ? 0.8 : isPower ? 0.58 : 0.36;
+      vis.coreMat.emissiveIntensity = isFireball ? 1.05 : isPower ? 0.85 : 0.72;
       vis.halo.material.color.set(ballColor);
-      vis.halo.material.opacity = isFireball ? 0.28 : 0.14;
-      const haloSize = isFireball ? 26 : 18;
+      vis.halo.material.opacity = isFireball ? 0.24 : 0.13;
+      const haloSize = isFireball ? 24 : 17;
       vis.halo.scale.set(haloSize, haloSize, 1);
 
       if (bi === 0) {
-        this.ballLight.position.set(ball.x, 36, ball.y);
+        this.ballLight.position.set(ball.x, 30, ball.y);
         this.ballLight.color.set(ballColor);
-        this.ballLight.intensity = isFireball ? 42000 : 22000;
+        this.ballLight.intensity = isFireball ? 18000 : 9500;
       }
 
       const tLen = ball.trail.length;
@@ -1651,11 +2172,11 @@ export class Industrial3DRenderer {
           const pt = ball.trail[tLen - 1 - i];
           const frac = 1 - i / BALL_TRAIL_LEN;
           tm.visible = true;
-          tm.position.set(pt.x, 12.5, pt.y);
-          tm.scale.setScalar(ball.radius * (0.16 + frac * 0.46));
+          tm.position.set(pt.x, 11.5, pt.y);
+          tm.scale.setScalar(ball.radius * (0.12 + frac * 0.36));
           const mat = tm.material as THREE.MeshBasicMaterial;
           mat.color.set(ballColor);
-          mat.opacity = frac * (isFireball ? 0.32 : 0.18);
+          mat.opacity = frac * frac * (isFireball ? 0.32 : 0.2);
         } else {
           tm.visible = false;
         }
@@ -1704,8 +2225,8 @@ export class Industrial3DRenderer {
           new THREE.MeshStandardMaterial({
             color: '#18202c',
             emissive: meta.color,
-            emissiveIntensity: 1.9,
-            metalness: 0.75,
+            emissiveIntensity: 1.5,
+            metalness: 0.78,
             roughness: 0.24,
           })
         );
@@ -1819,7 +2340,6 @@ export class Industrial3DRenderer {
       // Velocity-stretched glowing welding spark streaks!
       if (sparkCount < MAX_SPARKS) {
         this.dummyObj.position.set(p.x, p.z, p.y);
-        // Velocity in 3D world space: (vx, vz, vy)
         const spd = Math.hypot(p.vx, p.vz, p.vy);
         if (spd > 5) {
           this.tmpDir.set(p.vx / spd, p.vz / spd, p.vy / spd);
@@ -1828,14 +2348,14 @@ export class Industrial3DRenderer {
         } else {
           this.dummyObj.quaternion.identity();
         }
-        const streakLen = Math.max(5.5, Math.min(34, spd * 0.068)) * (0.45 + lifeRatio * 0.65);
-        const thickness = p.size * (0.55 + lifeRatio * 0.55);
+        const streakLen =
+          Math.max(5.5, Math.min(34, spd * 0.068)) * (0.45 + lifeRatio * 0.65);
+        const thickness = p.size * (0.52 + lifeRatio * 0.52);
         this.dummyObj.scale.set(thickness, streakLen, thickness);
         this.dummyObj.updateMatrix();
         this.sparkMesh.setMatrixAt(sparkCount, this.dummyObj.matrix);
 
-        // HDR boost so bright welding sparks trigger crisp Unreal Bloom!
-        this.tmpColor.set(p.color).multiplyScalar(1.35 + lifeRatio * 0.9);
+        this.tmpColor.set(p.color).multiplyScalar(1.3 + lifeRatio * 0.85);
         this.sparkMesh.setColorAt(sparkCount, this.tmpColor);
         sparkCount++;
       }
@@ -1875,7 +2395,7 @@ export class Industrial3DRenderer {
         m.scale.setScalar(Math.max(1, sw.radius));
         const mat = m.material as THREE.MeshBasicMaterial;
         mat.color.set(sw.color);
-        mat.opacity = Math.max(0, sw.alpha * 0.9);
+        mat.opacity = Math.max(0, sw.alpha * 0.85);
       } else {
         m.visible = false;
       }
@@ -2011,19 +2531,20 @@ export function renderLevelMiniPreview(
     ctx.translate(b.x, b.y);
     ctx.rotate(b.angle ?? 0);
     ctx.fillStyle =
-      b.kind === 'nova'
+      b.color ??
+      (b.kind === 'nova'
         ? '#ff7a14'
         : b.kind === 'prism'
-          ? '#fbbf24'
+          ? '#38f2e6'
           : b.kind === 'boss'
-            ? '#f43f5e'
+            ? '#ff3d4d'
             : b.hp >= 4
-              ? '#fb7185'
+              ? '#ff4d36'
               : b.hp === 3
-                ? '#fbbf24'
+                ? '#ff7b1c'
                 : b.hp === 2
-                  ? '#34d399'
-                  : '#22e6f2';
+                  ? '#f5a623'
+                  : '#24e6f5');
     const bw = b.w ?? 42;
     const bh = b.h ?? 24;
     ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);

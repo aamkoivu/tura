@@ -802,32 +802,32 @@ export class GameEngine {
         if (ball.trail.length > 14) ball.trail.shift();
       }
 
-      // Continuous molten welding-spark comet tail (Cyberpunk 2 plasma orb feel!)
-      const sparkProb = isFireball ? 0.42 : 0.14;
-      if (Math.random() < sparkProb && this.particles.length < 400) {
-        const spread = (Math.random() - 0.5) * (isFireball ? 1.1 : 0.65);
+      // Continuous molten welding-spark comet tail (crisp directional spark shower!)
+      const sparkProb = isFireball ? 0.52 : 0.28;
+      if (Math.random() < sparkProb && this.particles.length < 420) {
+        const spread = (Math.random() - 0.5) * (isFireball ? 0.85 : 0.44);
         const backAng = Math.atan2(-ball.vy, -ball.vx) + spread;
-        const spd = 45 + Math.random() * (isFireball ? 160 : 105);
+        const spd = 65 + Math.random() * (isFireball ? 170 : 120);
         const life = isFireball
           ? 0.22 + Math.random() * 0.24
-          : 0.16 + Math.random() * 0.18;
+          : 0.16 + Math.random() * 0.2;
         this.particles.push({
-          x: ball.x + (Math.random() - 0.5) * 6,
-          y: ball.y + (Math.random() - 0.5) * 6,
+          x: ball.x + (Math.random() - 0.5) * 5,
+          y: ball.y + (Math.random() - 0.5) * 5,
           z: 10 + Math.random() * 5,
           vx: Math.cos(backAng) * spd,
           vy: Math.sin(backAng) * spd,
-          vz: 25 + Math.random() * 85,
+          vz: 22 + Math.random() * 75,
           gravity: 480,
-          size: isFireball ? 2.8 + Math.random() * 2.2 : 1.7 + Math.random() * 1.4,
+          size: isFireball ? 2.4 + Math.random() * 2.0 : 1.4 + Math.random() * 1.3,
           color:
-            Math.random() < 0.28
+            Math.random() < 0.32
               ? '#fff6cc'
               : isFireball
                 ? '#ff5e14'
                 : isPower
                   ? '#fb7185'
-                  : '#ff9f2e',
+                  : '#ffa12e',
           alpha: 1,
           life,
           maxLife: life,

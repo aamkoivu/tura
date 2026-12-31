@@ -178,7 +178,7 @@ function setLedSegments(container: HTMLElement, activeCount: number): void {
   }
 }
 
-const PADDLE_LIFE_SVG = `<svg viewBox="0 0 38 14" aria-hidden="true"><path d="M4 4.5 C12 9.5, 26 9.5, 34 4.5 L35.5 8 C26.5 13.2, 11.5 13.2, 2.5 8 Z" fill="currentColor" opacity="0.28"/><path d="M4 4.5 C12 9.5, 26 9.5, 34 4.5 L35.5 8 C26.5 13.2, 11.5 13.2, 2.5 8 Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="4" cy="6.2" r="2.1" fill="currentColor"/><circle cx="34" cy="6.2" r="2.1" fill="currentColor"/></svg>`;
+const PADDLE_LIFE_SVG = `<svg viewBox="0 0 42 16" aria-hidden="true"><path d="M5 4.5 L11 3 L31 3 L37 4.5 L39 8.5 L35 11.5 L7 11.5 L3 8.5 Z" fill="currentColor" opacity="0.28"/><path d="M5 4.5 L11 3 L31 3 L37 4.5 L39 8.5 L35 11.5 L7 11.5 L3 8.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><rect x="17.5" y="5.2" width="7" height="4" rx="1" fill="currentColor" opacity="0.85"/><path d="M11 11.8 L14.5 11.8 L13.5 14.8 L12 14.8 Z M27.5 11.8 L31 11.8 L30 14.8 L28.5 14.8 Z" fill="currentColor" opacity="0.9"/><circle cx="5.5" cy="7.5" r="1.7" fill="currentColor"/><circle cx="36.5" cy="7.5" r="1.7" fill="currentColor"/></svg>`;
 
 function renderHud(hud: HudSnapshot): void {
   const levelNum = hud.levelId < 10 ? `0${hud.levelId}` : `${hud.levelId}`;
