@@ -1554,11 +1554,11 @@ export class Industrial3DRenderer {
   private createBallVisual(): BallVisual {
     const group = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
-      color: '#fff8e7',
-      emissive: '#ffaa33',
-      emissiveIntensity: 3.1,
-      metalness: 0.1,
-      roughness: 0.1,
+      color: '#dce8f5',
+      emissive: '#ff9626',
+      emissiveIntensity: 0.72,
+      metalness: 0.76,
+      roughness: 0.18,
     });
     const coreMesh = new THREE.Mesh(this.sphereGeo, coreMat);
     coreMesh.castShadow = true;
@@ -1567,15 +1567,14 @@ export class Industrial3DRenderer {
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.textures.glowSprite,
-        color: '#ff9f2e',
+        color: '#ff9626',
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        toneMapped: false,
       })
     );
-    halo.scale.set(46, 46, 1);
+    halo.scale.set(24, 24, 1);
     group.add(halo);
     this.scene.add(group);
 
@@ -1584,12 +1583,11 @@ export class Industrial3DRenderer {
       const m = new THREE.Mesh(
         this.sphereGeo,
         new THREE.MeshBasicMaterial({
-          color: '#ff9f2e',
+          color: '#ff9626',
           transparent: true,
           opacity: 0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
-          toneMapped: false,
         })
       );
       m.visible = false;
@@ -1603,12 +1601,12 @@ export class Industrial3DRenderer {
   private syncBalls(engine: GameEngine): void {
     const isFireball = engine.effects.has('fireball');
     const isPower = engine.effects.has('power');
-    // Warm molten amber-gold plasma orb matching Cyberpunk 2 reference!
+    // Crisp metallic-plasma sphere with clear circular edges & subtle warm aura
     const ballColor = isFireball
       ? '#ff5514'
       : isPower
-        ? '#ff4d8d'
-        : '#ffaa33';
+        ? '#f43f5e'
+        : '#ff9626';
 
     const aliveIds = new Set<number>();
 
@@ -1622,17 +1620,19 @@ export class Industrial3DRenderer {
       }
 
       vis.group.position.set(ball.x, 12.5, ball.y);
-      vis.coreMesh.scale.setScalar(ball.radius * 1.08);
+      vis.coreMesh.scale.setScalar(ball.radius * 1.05);
+      vis.coreMat.color.set(isFireball ? '#ffd6a5' : '#dce8f5');
       vis.coreMat.emissive.set(ballColor);
-      vis.coreMat.emissiveIntensity = isFireball ? 3.8 : 2.9;
+      vis.coreMat.emissiveIntensity = isFireball ? 1.15 : isPower ? 0.92 : 0.72;
       vis.halo.material.color.set(ballColor);
-      const haloSize = isFireball ? 64 : 44;
+      vis.halo.material.opacity = isFireball ? 0.5 : 0.32;
+      const haloSize = isFireball ? 34 : 24;
       vis.halo.scale.set(haloSize, haloSize, 1);
 
       if (bi === 0) {
-        this.ballLight.position.set(ball.x, 42, ball.y);
+        this.ballLight.position.set(ball.x, 38, ball.y);
         this.ballLight.color.set(ballColor);
-        this.ballLight.intensity = isFireball ? 120000 : 72000;
+        this.ballLight.intensity = isFireball ? 54000 : 30000;
       }
 
       const tLen = ball.trail.length;
@@ -1643,10 +1643,10 @@ export class Industrial3DRenderer {
           const frac = 1 - i / BALL_TRAIL_LEN;
           tm.visible = true;
           tm.position.set(pt.x, 12.5, pt.y);
-          tm.scale.setScalar(ball.radius * (0.22 + frac * 0.68));
+          tm.scale.setScalar(ball.radius * (0.18 + frac * 0.54));
           const mat = tm.material as THREE.MeshBasicMaterial;
           mat.color.set(ballColor);
-          mat.opacity = frac * (isFireball ? 0.72 : 0.52);
+          mat.opacity = frac * (isFireball ? 0.42 : 0.26);
         } else {
           tm.visible = false;
         }
