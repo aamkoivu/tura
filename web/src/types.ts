@@ -425,9 +425,12 @@ export interface LevelRecord {
   completed: boolean;
 }
 
+export type CameraMode = 'angled' | 'top';
+
 export interface GameSettings {
   mouseSensitivity: number; // 0.4 .. 2.5
   invertDirection: boolean;
+  cameraMode: CameraMode;
   touchButtons: 'auto' | 'on' | 'off';
   sfxEnabled: boolean;
   musicEnabled: boolean;

@@ -6,15 +6,15 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>TURA — 360° Soikiokentän Neon-Breakout</title>
+    <title>TURA 3D — 360° Soikiokentän Cyber-Breakout</title>
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050914'/%3E%3Cellipse cx='32' cy='32' rx='24' ry='16' fill='none' stroke='%2338f2e6' stroke-width='4'/%3E%3Crect x='23' y='27' width='18' height='10' rx='3' fill='%23f472b6'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1118'/%3E%3Cellipse cx='32' cy='32' rx='24' ry='16' fill='none' stroke='%23ff9626' stroke-width='5'/%3E%3Cellipse cx='32' cy='32' rx='20' ry='13' fill='none' stroke='%2322e6f2' stroke-width='2.5'/%3E%3Crect x='23' y='27' width='18' height='10' rx='2' fill='%2322e6f2'/%3E%3C/svg%3E"
     />
     <meta
       name="description"
-      content="Tura on moderni 360 asteen soikiokentällä pelattava neon-breakout-peli 15 kentällä, 15 bonuksella, hiiriohjauksella ja kosketustuella."
+      content="Tura 3D on 360 asteen soikiokentällä pelattava teollinen cyberpunk 3D-breakout-peli 15 kentällä, 15 bonuksella, hiiriohjauksella ja kosketustuella."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -103,9 +103,9 @@
       <main id="screen-menu" class="overlay-screen">
         <div class="menu-card">
           <div class="brand-header">
-            <h1 class="brand-title">TURA</h1>
+            <h1 class="brand-title">TURA 3D</h1>
             <p class="brand-subtitle">
-              360° soikiokentän neon-breakout — liu'u kehällä, murskaa ydin, kerää bonukset.
+              360° teollinen kyberbunkkeri — liu'u panssaroidulla kehällä, murskaa ydin, kerää bonukset.
             </p>
           </div>
 
@@ -141,7 +141,7 @@
             </div>
             <div class="control-chip">
               <strong>Näppäimistö</strong>
-              <span>← → tai A / D • Välilyönti • Esc tauko</span>
+              <span>← → / A D • Space • C kamera • Esc tauko</span>
             </div>
             <div class="control-chip">
               <strong>Kosketus</strong>
@@ -207,7 +207,7 @@
           <div class="panel-header">
             <div>
               <h2>Asetukset</h2>
-              <p class="panel-sub">Ohjaus, äänet ja pelikokemus</p>
+              <p class="panel-sub">3D-kamera, ohjaus, äänet ja pelikokemus</p>
             </div>
             <button id="btn-settings-back" class="btn btn-ghost" type="button">
               Sulje
@@ -215,6 +215,17 @@
           </div>
 
           <div class="settings-list">
+            <label class="setting-row" for="set-camera-mode">
+              <div>
+                <div class="setting-title">3D-kamerakulma (pikanäppäin C)</div>
+                <div class="setting-desc">Kallistettu syvyysnäkymä tai suoraan ylhäältä</div>
+              </div>
+              <select id="set-camera-mode" class="select-input">
+                <option value="angled">3D-kallistettu</option>
+                <option value="top">Suora ylhäältä</option>
+              </select>
+            </label>
+
             <label class="setting-row" for="set-sensitivity">
               <div>
                 <div class="setting-title">Hiiren & pyyhkäisyn herkkyys</div>

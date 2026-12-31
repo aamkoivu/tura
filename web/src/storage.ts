@@ -16,6 +16,7 @@ interface PersistedData {
 const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   invertDirection: false,
+  cameraMode: 'angled',
   touchButtons: 'auto',
   sfxEnabled: true,
   musicEnabled: true,

@@ -3,10 +3,11 @@ import { sound } from './audio';
 import { formatTime } from './ellipse';
 import { GameEngine } from './engine';
 import { LEVELS } from './levels';
-import { NeonRenderer, renderLevelMiniPreview } from './renderer';
+import { Industrial3DRenderer, renderLevelMiniPreview } from './renderer3d';
 import { storage } from './storage';
 import {
   BONUS_CATALOG,
+  type CameraMode,
   type GameSettings,
   type HudSnapshot,
   type LevelSummary,
@@ -64,6 +65,7 @@ const btnResultPrimary = byId<HTMLButtonElement>('btn-result-primary');
 const btnResultRetry = byId<HTMLButtonElement>('btn-result-retry');
 
 // Settings elements
+const setCameraMode = byId<HTMLSelectElement>('set-camera-mode');
 const setSensitivity = byId<HTMLInputElement>('set-sensitivity');
 const setSensitivityVal = byId<HTMLElement>('set-sensitivity-val');
 const setInvert = byId<HTMLInputElement>('set-invert');
@@ -80,7 +82,10 @@ let scoreSubmitted = false;
 const isTouchDevice = (): boolean =>
   'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
-const renderer = new NeonRenderer(canvas);
+const renderer = new Industrial3DRenderer(
+  canvas,
+  storage.getSettings().cameraMode
+);
 
 const engine = new GameEngine({
   onHudUpdate: (hud) => renderHud(hud),
@@ -403,6 +408,7 @@ function escapeHtml(str: string): string {
 }
 
 function syncSettingsUI(s: GameSettings): void {
+  setCameraMode.value = s.cameraMode;
   setSensitivity.value = s.mouseSensitivity.toFixed(1);
   setSensitivityVal.textContent = `${s.mouseSensitivity.toFixed(1)}x`;
   setInvert.checked = s.invertDirection;
@@ -416,6 +422,7 @@ function applySettingsPatch(patch: Partial<GameSettings>): void {
   const updated = storage.updateSettings(patch);
   syncSettingsUI(updated);
   engine.refreshSettings(updated);
+  renderer.setCameraMode(updated.cameraMode);
   updateTouchControlsVisibility();
 }
 
@@ -535,6 +542,9 @@ byId('btn-result-menu').addEventListener('click', () => {
 });
 
 // Settings inputs
+setCameraMode.addEventListener('change', () => {
+  applySettingsPatch({ cameraMode: setCameraMode.value as CameraMode });
+});
 setSensitivity.addEventListener('input', () => {
   applySettingsPatch({ mouseSensitivity: parseFloat(setSensitivity.value) });
 });
@@ -605,6 +615,10 @@ window.addEventListener('keydown', (e) => {
     engine.inputLeft = true;
   } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
     engine.inputRight = true;
+  } else if (e.code === 'KeyC') {
+    if (e.repeat) return;
+    const current = storage.getSettings().cameraMode;
+    applySettingsPatch({ cameraMode: current === 'angled' ? 'top' : 'angled' });
   } else if (
     e.code === 'Space' ||
     e.code === 'ArrowUp' ||
@@ -616,6 +630,7 @@ window.addEventListener('keydown', (e) => {
       engine.triggerAction();
     }
   } else if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (e.repeat) return;
     if (currentScreen === 'playing') {
       engine.setPaused(true);
       setScreen('paused');
