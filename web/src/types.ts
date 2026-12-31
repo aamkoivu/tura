@@ -284,15 +284,18 @@ export interface LaserBolt {
 export interface Particle {
   x: number;
   y: number;
+  z: number; // height above deck
   vx: number;
   vy: number;
+  vz: number; // vertical velocity
+  gravity: number;
   size: number;
   color: string;
   alpha: number;
   life: number;
   maxLife: number;
   drag: number;
-  shape: 'circle' | 'shard' | 'spark';
+  shape: 'circle' | 'shard' | 'spark' | 'smoke' | 'flash';
   rotation: number;
   rotSpeed: number;
 }

@@ -653,31 +653,35 @@ export class GameEngine {
     if (Math.abs(ds) > 1e-4) {
       this.paddleS = this.track.wrapS(this.paddleS + ds);
 
-      // Subtle thrust sparks when gliding swiftly along the oval
-      if (Math.abs(this.paddleVelocity) > 450 && Math.random() < 0.5) {
+      // Thruster embers & occasional rail welding sparks when gliding swiftly
+      if (Math.abs(this.paddleVelocity) > 420 && Math.random() < 0.72) {
         const edgeSign = this.paddleVelocity > 0 ? -1 : 1;
         const edgeSample = this.track.sampleAtS(
           this.paddleS + edgeSign * this.paddleArc * 0.48,
-          PADDLE_INSET + 4
+          PADDLE_INSET + 2
         );
+        const fastFlick = Math.abs(this.paddleVelocity) > 1050;
+        const spd = 75 + Math.random() * 140;
+        const spread = (Math.random() - 0.5) * 0.55;
+        const bx = -edgeSample.tx * Math.sign(this.paddleVelocity);
+        const by = -edgeSample.ty * Math.sign(this.paddleVelocity);
+        const cos = Math.cos(spread);
+        const sin = Math.sin(spread);
         this.particles.push({
           x: edgeSample.x,
           y: edgeSample.y,
-          vx:
-            -edgeSample.tx *
-            Math.sign(this.paddleVelocity) *
-            (40 + Math.random() * 60),
-          vy:
-            -edgeSample.ty *
-            Math.sign(this.paddleVelocity) *
-            (40 + Math.random() * 60),
-          size: 2.2,
-          color: '#38f2e6',
-          alpha: 0.75,
-          life: 0.22,
-          maxLife: 0.22,
-          drag: 0.92,
-          shape: 'circle',
+          z: 8 + Math.random() * 6,
+          vx: (bx * cos - by * sin) * spd,
+          vy: (bx * sin + by * cos) * spd,
+          vz: 40 + Math.random() * 90,
+          gravity: 420,
+          size: fastFlick ? 2.4 : 1.9,
+          color: fastFlick && Math.random() < 0.65 ? '#ff9f2e' : '#22e6f2',
+          alpha: 0.95,
+          life: 0.24 + Math.random() * 0.16,
+          maxLife: 0.4,
+          drag: 0.94,
+          shape: 'spark',
           rotation: 0,
           rotSpeed: 0,
         });
@@ -798,21 +802,38 @@ export class GameEngine {
         if (ball.trail.length > 14) ball.trail.shift();
       }
 
-      // Fireball ember particles
-      if (isFireball && Math.random() < 0.14) {
+      // Continuous molten welding-spark comet tail (Cyberpunk 2 plasma orb feel!)
+      const sparkProb = isFireball ? 0.42 : 0.14;
+      if (Math.random() < sparkProb && this.particles.length < 400) {
+        const spread = (Math.random() - 0.5) * (isFireball ? 1.1 : 0.65);
+        const backAng = Math.atan2(-ball.vy, -ball.vx) + spread;
+        const spd = 45 + Math.random() * (isFireball ? 160 : 105);
+        const life = isFireball
+          ? 0.22 + Math.random() * 0.24
+          : 0.16 + Math.random() * 0.18;
         this.particles.push({
           x: ball.x + (Math.random() - 0.5) * 6,
           y: ball.y + (Math.random() - 0.5) * 6,
-          vx: -ball.vx * 0.12 + (Math.random() - 0.5) * 40,
-          vy: -ball.vy * 0.12 + (Math.random() - 0.5) * 40,
-          size: 3 + Math.random() * 3,
-          color: Math.random() < 0.5 ? '#ff6b2b' : '#facc15',
-          alpha: 0.9,
-          life: 0.25,
-          maxLife: 0.25,
+          z: 10 + Math.random() * 5,
+          vx: Math.cos(backAng) * spd,
+          vy: Math.sin(backAng) * spd,
+          vz: 25 + Math.random() * 85,
+          gravity: 480,
+          size: isFireball ? 2.8 + Math.random() * 2.2 : 1.7 + Math.random() * 1.4,
+          color:
+            Math.random() < 0.28
+              ? '#fff6cc'
+              : isFireball
+                ? '#ff5e14'
+                : isPower
+                  ? '#fb7185'
+                  : '#ff9f2e',
+          alpha: 1,
+          life,
+          maxLife: life,
           drag: 0.94,
-          shape: 'circle',
-          rotation: 0,
+          shape: 'spark',
+          rotation: backAng,
           rotSpeed: 0,
         });
       }
@@ -1655,21 +1676,49 @@ export class GameEngine {
   }
 
   private spawnSparks(x: number, y: number, color: string, count: number): void {
-    for (let i = 0; i < count; i++) {
+    // Bright instantaneous starburst flash at impact point
+    this.particles.push({
+      x,
+      y,
+      z: 14,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      gravity: 0,
+      size: 26 + count * 1.4,
+      color: '#ffd180',
+      alpha: 1,
+      life: 0.13,
+      maxLife: 0.13,
+      drag: 1,
+      shape: 'flash',
+      rotation: Math.random() * Math.PI,
+      rotSpeed: 0,
+    });
+
+    const total = Math.min(count * 2, 34);
+    for (let i = 0; i < total; i++) {
+      if (this.particles.length >= 420) break;
       const a = Math.random() * Math.PI * 2;
-      const spd = 70 + Math.random() * 210;
-      const life = 0.22 + Math.random() * 0.28;
+      const spd = 95 + Math.random() * 290;
+      const life = 0.24 + Math.random() * 0.34;
+      const hotRoll = Math.random();
+      const sparkColor =
+        hotRoll < 0.25 ? '#ffffff' : hotRoll < 0.72 ? '#ff9f2e' : color;
       this.particles.push({
         x,
         y,
+        z: 10 + Math.random() * 8,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 1.8 + Math.random() * 2.5,
-        color,
+        vz: 85 + Math.random() * 190,
+        gravity: 620,
+        size: 1.8 + Math.random() * 2.2,
+        color: sparkColor,
         alpha: 1,
         life,
         maxLife: life,
-        drag: 0.92,
+        drag: 0.94,
         shape: 'spark',
         rotation: a,
         rotSpeed: 0,
@@ -1678,25 +1727,108 @@ export class GameEngine {
   }
 
   private spawnBrickDebris(brick: Brick): void {
-    const count = brick.kind === 'boss' ? 40 : brick.kind === 'nova' ? 24 : 14;
-    for (let i = 0; i < count; i++) {
+    const isBig = brick.kind === 'boss' || brick.kind === 'nova';
+
+    // 1. Intense incandescent starburst flash
+    this.particles.push({
+      x: brick.x,
+      y: brick.y,
+      z: 18,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      gravity: 0,
+      size: brick.kind === 'boss' ? 125 : brick.kind === 'nova' ? 92 : 52,
+      color: isBig ? '#ff8c24' : '#ffe0a3',
+      alpha: 1,
+      life: isBig ? 0.24 : 0.16,
+      maxLife: isBig ? 0.24 : 0.16,
+      drag: 1,
+      shape: 'flash',
+      rotation: Math.random() * Math.PI,
+      rotSpeed: 0,
+    });
+
+    // 2. Tumbling 3D gunmetal & emissive armor shards bouncing off the steel deck
+    const shardCount = brick.kind === 'boss' ? 28 : brick.kind === 'nova' ? 18 : 10;
+    for (let i = 0; i < shardCount; i++) {
+      if (this.particles.length >= 420) break;
       const a = Math.random() * Math.PI * 2;
-      const spd = 65 + Math.random() * (brick.kind === 'boss' ? 320 : 210);
-      const life = 0.35 + Math.random() * 0.45;
+      const spd = 70 + Math.random() * (isBig ? 280 : 185);
+      const life = 0.55 + Math.random() * 0.55;
+      const darkMetal = Math.random() < 0.62;
       this.particles.push({
-        x: brick.x + (Math.random() - 0.5) * brick.w * 0.7,
-        y: brick.y + (Math.random() - 0.5) * brick.h * 0.7,
+        x: brick.x + (Math.random() - 0.5) * brick.w * 0.65,
+        y: brick.y + (Math.random() - 0.5) * brick.h * 0.65,
+        z: 10 + Math.random() * 14,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 3 + Math.random() * 5,
-        color: Math.random() < 0.22 ? '#ffffff' : brick.color,
+        vz: 140 + Math.random() * (isBig ? 240 : 165),
+        gravity: 760,
+        size: 3.4 + Math.random() * 4.2,
+        color: darkMetal ? (Math.random() < 0.5 ? '#3b4657' : '#1e2530') : brick.color,
         alpha: 1,
         life,
         maxLife: life,
-        drag: 0.94,
-        shape: i % 2 === 0 ? 'shard' : 'circle',
+        drag: 0.96,
+        shape: 'shard',
         rotation: Math.random() * Math.PI * 2,
-        rotSpeed: (Math.random() - 0.5) * 10,
+        rotSpeed: (Math.random() - 0.5) * 14,
+      });
+    }
+
+    // 3. Blazing fiery welding-spark shower
+    const sparkCount = brick.kind === 'boss' ? 46 : brick.kind === 'nova' ? 32 : 16;
+    for (let i = 0; i < sparkCount; i++) {
+      if (this.particles.length >= 420) break;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 110 + Math.random() * (isBig ? 380 : 260);
+      const life = 0.28 + Math.random() * 0.42;
+      const r = Math.random();
+      this.particles.push({
+        x: brick.x + (Math.random() - 0.5) * 14,
+        y: brick.y + (Math.random() - 0.5) * 14,
+        z: 12 + Math.random() * 12,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 90 + Math.random() * 230,
+        gravity: 640,
+        size: 2.0 + Math.random() * 2.2,
+        color: r < 0.24 ? '#ffffff' : r < 0.72 ? '#ff9f2e' : brick.color,
+        alpha: 1,
+        life,
+        maxLife: life,
+        drag: 0.93,
+        shape: 'spark',
+        rotation: a,
+        rotSpeed: 0,
+      });
+    }
+
+    // 4. Rising industrial smoke puffs
+    const smokeCount = brick.kind === 'boss' ? 10 : brick.kind === 'nova' ? 7 : 3;
+    for (let i = 0; i < smokeCount; i++) {
+      if (this.particles.length >= 420) break;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 15 + Math.random() * 45;
+      const life = 0.55 + Math.random() * 0.5;
+      this.particles.push({
+        x: brick.x + (Math.random() - 0.5) * 18,
+        y: brick.y + (Math.random() - 0.5) * 18,
+        z: 16 + Math.random() * 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 28 + Math.random() * 42,
+        gravity: -18, // gentle buoyancy lift
+        size: isBig ? 34 + Math.random() * 26 : 22 + Math.random() * 16,
+        color: isBig ? '#6b7280' : '#475569',
+        alpha: 0.55,
+        life,
+        maxLife: life,
+        drag: 0.95,
+        shape: 'smoke',
+        rotation: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 1.2,
       });
     }
   }
@@ -1711,6 +1843,18 @@ export class GameEngine {
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vz -= p.gravity * dt;
+
+      // Bounce physical shards and welding sparks off the steel deck floor!
+      if (p.gravity > 0 && p.z < 2.5) {
+        p.z = 2.5;
+        p.vz = -p.vz * (p.shape === 'shard' ? 0.42 : 0.55);
+        p.vx *= 0.82;
+        p.vy *= 0.82;
+        p.rotSpeed *= 0.72;
+      }
+
       const dragPow = Math.pow(p.drag, dt * 60);
       p.vx *= dragPow;
       p.vy *= dragPow;
