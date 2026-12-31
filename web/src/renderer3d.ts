@@ -223,15 +223,20 @@ export class Industrial3DRenderer {
     this.camera = new THREE.PerspectiveCamera(38, 16 / 9, 20, 3200);
     this.textures = createIndustrialTextures();
 
-    // Selective HDR Unreal Bloom: ONLY true HDR emissive rails, sparks & plasma bloom;
-    // brushed steel deck stays dark, crisp, and high-contrast!
+    // Full-DPI EffectComposer (native screen resolution, no low-res upscaling)
+    // paired with fast half-resolution UnrealBloomPass for smooth 60/120 FPS everywhere!
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(dpr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.26, // tight crisp glow strength (no milky washout)
-      0.24, // compact local bloom radius
-      1.08  // HDR threshold so deck speculars stay razor-sharp
+      new THREE.Vector2(
+        Math.max(1, Math.floor(window.innerWidth * 0.5)),
+        Math.max(1, Math.floor(window.innerHeight * 0.5))
+      ),
+      0.14, // subtle refined bloom so ball & paddle stay crisp
+      0.18, // tight local glow halo
+      1.32  // only brightest HDR sparks & energy rails bloom
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -252,11 +257,17 @@ export class Industrial3DRenderer {
   }
 
   resize(): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.cssWidth = window.innerWidth;
     this.cssHeight = window.innerHeight;
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(this.cssWidth, this.cssHeight);
-    this.bloomPass.resolution.set(this.cssWidth, this.cssHeight);
+    this.bloomPass.resolution.set(
+      Math.max(1, Math.floor(this.cssWidth * 0.5)),
+      Math.max(1, Math.floor(this.cssHeight * 0.5))
+    );
     this.camera.aspect = this.cssWidth / Math.max(1, this.cssHeight);
     this.camera.updateProjectionMatrix();
     this.updateCameraPose(0, 0);
@@ -608,11 +619,11 @@ export class Industrial3DRenderer {
     });
 
     const railMat = new THREE.MeshStandardMaterial({
-      color: isTwin ? '#38bdf8' : '#22e6f2',
-      emissive: isTwin ? '#38bdf8' : '#22e6f2',
-      emissiveIntensity: 2.3,
-      metalness: 0.2,
-      roughness: 0.15,
+      color: isTwin ? '#38bdf8' : '#18d4e4',
+      emissive: isTwin ? '#38bdf8' : '#18d4e4',
+      emissiveIntensity: 1.0,
+      metalness: 0.25,
+      roughness: 0.2,
     });
 
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
@@ -641,22 +652,22 @@ export class Industrial3DRenderer {
     const centerCore = new THREE.Mesh(
       this.cylGeo,
       new THREE.MeshStandardMaterial({
-        color: '#22e6f2',
-        emissive: '#22e6f2',
-        emissiveIntensity: 2.4,
-        metalness: 0.2,
-        roughness: 0.15,
+        color: '#18d4e4',
+        emissive: '#18d4e4',
+        emissiveIntensity: 0.95,
+        metalness: 0.3,
+        roughness: 0.2,
       })
     );
     centerCore.scale.set(7.5, 4, 7.5);
     group.add(centerCore);
 
-    // Armored amber end-cap pods
+    // Armored amber end-cap pods (metallic silhouette, crisp subtle glow)
     const capMat = new THREE.MeshStandardMaterial({
-      color: '#ff9626',
+      color: '#d97b1e',
       emissive: '#ff7a10',
-      emissiveIntensity: 1.5,
-      metalness: 0.72,
+      emissiveIntensity: 0.52,
+      metalness: 0.78,
       roughness: 0.28,
     });
     const leftCap = new THREE.Mesh(this.cylGeo, capMat);
@@ -667,24 +678,22 @@ export class Industrial3DRenderer {
     rightCap.castShadow = true;
     group.add(leftCap, rightCap);
 
-    // Dual HDR plasma thruster outer plumes + bright white-cyan cores
+    // Dual plasma thruster plumes (tone-mapped so they glow cleanly without blinding glare)
     const thrusterOuterMat = new THREE.SpriteMaterial({
       map: this.textures.glowSprite,
       color: '#22e6f2',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      toneMapped: false,
     });
     const thrusterCoreMat = new THREE.SpriteMaterial({
       map: this.textures.glowSprite,
-      color: '#ffffff',
+      color: '#e0f7ff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      toneMapped: false,
     });
     const leftThruster = new THREE.Sprite(thrusterOuterMat);
     const rightThruster = new THREE.Sprite(thrusterOuterMat.clone());
@@ -1480,14 +1489,14 @@ export class Industrial3DRenderer {
           : '#22e6f2';
     pv.railMat.color.set(hitFlash > 0.25 ? '#ffffff' : railColor);
     pv.railMat.emissive.set(hitFlash > 0.25 ? '#ffffff' : railColor);
-    pv.railMat.emissiveIntensity = 2.2 + hitFlash * 3.0;
+    pv.railMat.emissiveIntensity = 1.0 + hitFlash * 1.4;
 
-    // Dual blooming rear plasma thruster plumes
+    // Subtle plasma thruster plumes
     const speedFactor = Math.min(1, Math.abs(engine.paddleVelocity) / 1450);
-    const tLeft = engine.track.sampleAtS(centerS - half * 0.52, PADDLE_INSET - 12);
-    const tRight = engine.track.sampleAtS(centerS + half * 0.52, PADDLE_INSET - 12);
-    const flameSize = 24 + speedFactor * 40 + Math.sin(engine.globalTime * 30) * 3.5;
-    const coreSize = flameSize * 0.48;
+    const tLeft = engine.track.sampleAtS(centerS - half * 0.52, PADDLE_INSET - 11);
+    const tRight = engine.track.sampleAtS(centerS + half * 0.52, PADDLE_INSET - 11);
+    const flameSize = 15 + speedFactor * 24 + Math.sin(engine.globalTime * 30) * 2;
+    const coreSize = flameSize * 0.44;
     const flameColor = speedFactor > 0.35 ? '#ff9626' : '#22e6f2';
 
     pv.leftThruster.position.set(tLeft.x, 9.5, tLeft.y);
@@ -1554,11 +1563,11 @@ export class Industrial3DRenderer {
   private createBallVisual(): BallVisual {
     const group = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
-      color: '#dce8f5',
-      emissive: '#ff9626',
-      emissiveIntensity: 0.72,
-      metalness: 0.76,
-      roughness: 0.18,
+      color: '#cfdbe8',
+      emissive: '#ff8c24',
+      emissiveIntensity: 0.36,
+      metalness: 0.82,
+      roughness: 0.22,
     });
     const coreMesh = new THREE.Mesh(this.sphereGeo, coreMat);
     coreMesh.castShadow = true;
@@ -1569,12 +1578,12 @@ export class Industrial3DRenderer {
         map: this.textures.glowSprite,
         color: '#ff9626',
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.14,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    halo.scale.set(24, 24, 1);
+    halo.scale.set(18, 18, 1);
     group.add(halo);
     this.scene.add(group);
 
@@ -1601,12 +1610,12 @@ export class Industrial3DRenderer {
   private syncBalls(engine: GameEngine): void {
     const isFireball = engine.effects.has('fireball');
     const isPower = engine.effects.has('power');
-    // Crisp metallic-plasma sphere with clear circular edges & subtle warm aura
+    // Crisp brushed-metal sphere with unmistakable circular silhouette & subtle rim aura
     const ballColor = isFireball
       ? '#ff5514'
       : isPower
         ? '#f43f5e'
-        : '#ff9626';
+        : '#ff8c24';
 
     const aliveIds = new Set<number>();
 
@@ -1620,19 +1629,19 @@ export class Industrial3DRenderer {
       }
 
       vis.group.position.set(ball.x, 12.5, ball.y);
-      vis.coreMesh.scale.setScalar(ball.radius * 1.05);
-      vis.coreMat.color.set(isFireball ? '#ffd6a5' : '#dce8f5');
+      vis.coreMesh.scale.setScalar(ball.radius * 1.04);
+      vis.coreMat.color.set(isFireball ? '#ffd6a5' : '#cfdbe8');
       vis.coreMat.emissive.set(ballColor);
-      vis.coreMat.emissiveIntensity = isFireball ? 1.15 : isPower ? 0.92 : 0.72;
+      vis.coreMat.emissiveIntensity = isFireball ? 0.8 : isPower ? 0.58 : 0.36;
       vis.halo.material.color.set(ballColor);
-      vis.halo.material.opacity = isFireball ? 0.5 : 0.32;
-      const haloSize = isFireball ? 34 : 24;
+      vis.halo.material.opacity = isFireball ? 0.28 : 0.14;
+      const haloSize = isFireball ? 26 : 18;
       vis.halo.scale.set(haloSize, haloSize, 1);
 
       if (bi === 0) {
-        this.ballLight.position.set(ball.x, 38, ball.y);
+        this.ballLight.position.set(ball.x, 36, ball.y);
         this.ballLight.color.set(ballColor);
-        this.ballLight.intensity = isFireball ? 54000 : 30000;
+        this.ballLight.intensity = isFireball ? 42000 : 22000;
       }
 
       const tLen = ball.trail.length;
@@ -1643,10 +1652,10 @@ export class Industrial3DRenderer {
           const frac = 1 - i / BALL_TRAIL_LEN;
           tm.visible = true;
           tm.position.set(pt.x, 12.5, pt.y);
-          tm.scale.setScalar(ball.radius * (0.18 + frac * 0.54));
+          tm.scale.setScalar(ball.radius * (0.16 + frac * 0.46));
           const mat = tm.material as THREE.MeshBasicMaterial;
           mat.color.set(ballColor);
-          mat.opacity = frac * (isFireball ? 0.42 : 0.26);
+          mat.opacity = frac * (isFireball ? 0.32 : 0.18);
         } else {
           tm.visible = false;
         }

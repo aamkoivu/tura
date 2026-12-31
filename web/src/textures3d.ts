@@ -33,7 +33,7 @@ function toTex(
   opts?: { repeat?: [number, number]; srgb?: boolean }
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
+  tex.anisotropy = 16;
   if (opts?.srgb) {
     tex.colorSpace = THREE.SRGBColorSpace;
   }
@@ -48,7 +48,7 @@ function toTex(
 
 /**
  * Radial steel bunker deck plates with recessed ventilation grates, octagonal center hub,
- * brushed scratches, and perimeter hazard markings matching the Cyberpunk 2 concept.
+ * brushed scratches, and perimeter hazard markings rendered at crisp 2048x2048.
  */
 function createDeckTextures(): {
   deckMap: THREE.CanvasTexture;
@@ -57,11 +57,15 @@ function createDeckTextures(): {
 } {
   const w = 1024;
   const h = 1024;
+  const scale = 2; // 2048x2048 native crispness!
   const cx = w / 2;
   const cy = h / 2;
-  const [cMap, ctx] = makeCanvas(w, h);
-  const [cBump, bCtx] = makeCanvas(w, h);
-  const [cRough, rCtx] = makeCanvas(w, h);
+  const [cMap, ctx] = makeCanvas(w * scale, h * scale);
+  const [cBump, bCtx] = makeCanvas(w * scale, h * scale);
+  const [cRough, rCtx] = makeCanvas(w * scale, h * scale);
+  ctx.scale(scale, scale);
+  bCtx.scale(scale, scale);
+  rCtx.scale(scale, scale);
 
   // Deep brushed gunmetal base
   const bgGrad = ctx.createRadialGradient(cx, cy, 30, cx, cy, w * 0.52);
