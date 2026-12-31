@@ -1232,16 +1232,16 @@ export class Industrial3DRenderer {
     pv.railMat.emissiveIntensity = 1.85 + hitFlash * 2.5;
 
     // Thruster flames at rear/outer edge of the armored paddle
-    const speedFactor = Math.min(1, Math.abs(engine.paddleVelocity) / 650);
+    const speedFactor = Math.min(1, Math.abs(engine.paddleVelocity) / 1450);
     const tLeft = engine.track.sampleAtS(centerS - half * 0.52, PADDLE_INSET - 11);
     const tRight = engine.track.sampleAtS(centerS + half * 0.52, PADDLE_INSET - 11);
-    const flameSize = 20 + speedFactor * 26 + Math.sin(engine.globalTime * 28) * 3;
+    const flameSize = 20 + speedFactor * 34 + Math.sin(engine.globalTime * 28) * 3;
     pv.leftThruster.position.set(tLeft.x, 9, tLeft.y);
     pv.rightThruster.position.set(tRight.x, 9, tRight.y);
     pv.leftThruster.scale.set(flameSize, flameSize, 1);
     pv.rightThruster.scale.set(flameSize, flameSize, 1);
-    pv.leftThruster.material.color.set(speedFactor > 0.45 ? '#ff9626' : '#22e6f2');
-    pv.rightThruster.material.color.set(speedFactor > 0.45 ? '#ff9626' : '#22e6f2');
+    pv.leftThruster.material.color.set(speedFactor > 0.35 ? '#ff9626' : '#22e6f2');
+    pv.rightThruster.material.color.set(speedFactor > 0.35 ? '#ff9626' : '#22e6f2');
 
     // Laser pods visibility & placement
     const hasLaser = engine.effects.has('laser');

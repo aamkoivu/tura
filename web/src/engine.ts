@@ -581,29 +581,47 @@ export class GameEngine {
 
     // Paddle mass scales gently with paddle length (wider = slightly heavier, narrower = nimbler)
     const mass = 0.72 + 0.28 * (this.paddleArc / BASE_PADDLE_ARC);
-    // Viscous damping rate (1/s): smooth physical glide that settles cleanly (~0.32s)
+    // Viscous damping rate (1/s): smooth physical glide that settles cleanly without drifting forever
     const damping = 8.5;
-    const maxSpeed = 1650;
+    const maxSpeed = 3600;
+
+    // Non-linear flick boost: slow precision movements stay at exact 1.0x feel,
+    // while fast flicks scale progressively up to 2.6x for crisp cross-oval saves.
+    const computeFlickBoost = (delta: number): number => {
+      const rate = Math.abs(delta) / Math.max(dt, 0.004); // input px / sec
+      const excess = Math.max(0, rate - 220);
+      return 1 + Math.min(1.6, Math.pow(excess / 1150, 1.15));
+    };
 
     // Mouse & touch movement act as tangential impulses/forces on the paddle mass
     let impulse = 0;
     if (this.pendingMouseDelta !== 0) {
+      const boost = computeFlickBoost(this.pendingMouseDelta);
       impulse +=
-        this.pendingMouseDelta * 13.5 * this.settings.mouseSensitivity * dirSign;
+        this.pendingMouseDelta *
+        13.5 *
+        boost *
+        this.settings.mouseSensitivity *
+        dirSign;
       this.pendingMouseDelta = 0;
     }
     if (this.pendingTouchDelta !== 0) {
+      const boost = computeFlickBoost(this.pendingTouchDelta);
       impulse +=
-        this.pendingTouchDelta * 16.5 * this.settings.mouseSensitivity * dirSign;
+        this.pendingTouchDelta *
+        16.5 *
+        boost *
+        this.settings.mouseSensitivity *
+        dirSign;
       this.pendingTouchDelta = 0;
     }
 
     if (impulse !== 0) {
-      // Extra braking authority when actively reversing direction for crisp control
+      // Extra braking authority when actively reversing direction for crisp stops & flick-turns
       const reversing =
         Math.abs(this.paddleVelocity) > 40 &&
         Math.sign(impulse) !== Math.sign(this.paddleVelocity);
-      const effectiveImpulse = reversing ? impulse * 1.3 : impulse;
+      const effectiveImpulse = reversing ? impulse * 1.45 : impulse;
       this.paddleVelocity = clamp(
         this.paddleVelocity + effectiveImpulse / mass,
         -maxSpeed,
@@ -619,7 +637,7 @@ export class GameEngine {
       const reversing =
         Math.abs(this.paddleVelocity) > 40 &&
         Math.sign(thrustDir) !== Math.sign(this.paddleVelocity);
-      const force = thrustDir * (reversing ? 11400 : 7600);
+      const force = thrustDir * (reversing ? 14200 : 9400);
       accel = force / mass;
     }
 
@@ -636,7 +654,7 @@ export class GameEngine {
       this.paddleS = this.track.wrapS(this.paddleS + ds);
 
       // Subtle thrust sparks when gliding swiftly along the oval
-      if (Math.abs(this.paddleVelocity) > 380 && Math.random() < 0.45) {
+      if (Math.abs(this.paddleVelocity) > 450 && Math.random() < 0.5) {
         const edgeSign = this.paddleVelocity > 0 ? -1 : 1;
         const edgeSample = this.track.sampleAtS(
           this.paddleS + edgeSign * this.paddleArc * 0.48,
